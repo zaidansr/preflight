@@ -500,6 +500,17 @@
       if (saved !== null) el.value = saved;
       el.addEventListener('input', () => localStorage.setItem('swarmqa_' + id, el.value));
     });
+    // Auto-fix if a Nosana URL was accidentally pasted into Start Command (#repoCmd)
+    const repoCmdEl = document.getElementById('repoCmd');
+    if (/^https?:\/\//i.test(repoCmdEl.value.trim())) {
+      const nosanaEl = document.getElementById('nosanaUrl');
+      if (!nosanaEl.value.trim()) {
+        nosanaEl.value = repoCmdEl.value.trim();
+        localStorage.setItem('swarmqa_nosanaUrl', nosanaEl.value);
+      }
+      repoCmdEl.value = '';
+      localStorage.setItem('swarmqa_repoCmd', '');
+    }
 
     async function saveKeysToServer(silent = false) {
       const res = await fetch('/api/config/save', {
@@ -1109,6 +1120,8 @@
         resetRunUI(true);
         await startTestingRound(1);
       } catch (err) {
+        setupScreen.classList.remove('hidden');
+        setupLog.classList.remove('hidden');
         setupLog.textContent = 'Error: ' + err.message;
       } finally {
         btn.disabled = false;

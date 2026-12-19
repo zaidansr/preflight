@@ -443,7 +443,14 @@ const server = http.createServer(async (req, res) => {
       resetAlookDedupe();
       broadcast({ type: 'run_state', state: 'Running' });
 
-      if (mode === 'local') {
+      // If user picked "Daytona fleet" without a public tunnel (PUBLIC_WS_URL), run the 9 local browsers against the live Daytona app sandbox!
+      const effectiveMode = (mode === 'daytona' && !process.env.PUBLIC_WS_URL) ? 'local' : mode;
+      if (effectiveMode !== mode) {
+        console.log('[server] PUBLIC_WS_URL not set — running 9 local Playwright browsers against Daytona sandbox.');
+      }
+
+      if (effectiveMode === 'local') {
+        activeMode = 'local';
         const proc = spawn(process.execPath, [path.join(__dirname, 'worker.mjs')], {
           env: {
             ...process.env,
@@ -464,7 +471,7 @@ const server = http.createServer(async (req, res) => {
             broadcast({ type: 'run_state', state: 'Finished' });
           }
         });
-      } else if (mode === 'daytona') {
+      } else if (effectiveMode === 'daytona') {
         await startDaytonaSwarm({ targetUrl, totalUsers, previewToken, apiKey });
       }
 

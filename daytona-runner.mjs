@@ -45,6 +45,11 @@ export async function launchRepoInDaytona({ repoUrl, port = 3000, startCommand =
 
     let workDir = repoDir;
     let cmd = startCommand.trim();
+    // Guard against accidentally pasting a URL (e.g. Nosana URL) into Start Command
+    if (/^https?:\/\//i.test(cmd)) {
+      onLog('Ignoring URL in Start Command field — auto-detecting project start script...');
+      cmd = '';
+    }
 
     if (!cmd) {
       // Check root and common web subfolders for package.json or index.html
