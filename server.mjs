@@ -5,32 +5,23 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  launchRepoInDaytona,
-  stopRepoSandbox,
-  hasActiveRepoSandbox,
-  applyAutoFixInDaytona,
-  startDaytonaSwarm,
-  stopDaytonaSwarm,
-} from './daytona-runner.mjs';
-import {
-  setAlookConfig,
-  getAlookStatus,
-  resetAlookDedupe,
-  listAlookChannels,
-  notifyAlookBug,
-  notifyAlookFix,
-  sendAlookTestAlert,
-} from './alook-bridge.mjs';
+  launchLocalRepo,
+  restartActiveRepo,
+  getActiveRepo,
+  stopActiveRepo,
+  collectRepoSourceFiles,
+  getRepoGitDiff,
+} from './repo-runner.mjs';
+import { createFixPullRequest } from './github-pr.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const ENV_PATH = path.join(__dirname, '.env');
 
-// Load saved keys from local .env on startup
+// Load local .env on startup
 function loadEnvFile() {
   if (!fs.existsSync(ENV_PATH)) return;
-  const lines = fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/);
-  for (const line of lines) {
+  for (const line of fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (!m) continue;
     const val = m[2].replace(/^["']|["']$/g, '');
@@ -56,38 +47,27 @@ function saveEnvKeys(updates) {
   fs.writeFileSync(ENV_PATH, out, 'utf8');
 }
 
+function detectAiProvider() {
+  if (process.env.ANTHROPIC_API_KEY) return 'anthropic';
+  if (process.env.OPENAI_API_KEY) return 'openai';
+  if (process.env.GEMINI_API_KEY) return 'gemini';
+  return null;
+}
+
 loadEnvFile();
 
 const dashboardClients = new Set();
-const workerClients = new Set();
-let localWorkers = [];
-let activeMode = null;
-let currentTargetUrl = '';
-
-// Nosana GPU inference config (can be set via .env or UI)
-let nosanaConfig = {
-  url: (process.env.NOSANA_API_URL || '').trim(),
-  model: (process.env.NOSANA_MODEL || 'Qwen/Qwen2.5-Coder-7B-Instruct').trim(),
-};
-
-// Sync Alook config from loaded .env
-setAlookConfig({
-  accessCode: process.env.ALOOK_ACCESS_CODE || '',
-  target: process.env.ALOOK_TARGET || '',
-  as: process.env.ALOOK_AS || 'me',
-});
-
-// Sync Barrier state for coordinated race-condition attacks (e.g. 2 users clicking Checkout at once)
+let activeWorkers = [];
 const barriers = new Map();
 
-// In-memory patch & inventory state for the built-in /demo-app
+// Built-in Demo Store state (lets anyone test the full Red -> AI Fix -> Green loop with zero setup)
 let demoPatched = false;
 let demoPatchedHtml = null;
 let demoStock = 1;
 
 function buildPatchedDemoApp() {
   const original = fs.readFileSync(path.join(__dirname, 'public/demo-app.html'), 'utf8');
-  let patched = original;
+  let patched = original.replace(/\r\n/g, '\n');
   const diffLines = ['--- a/public/demo-app.html', '+++ b/public/demo-app.html'];
 
   const replacements = [
@@ -117,8 +97,6 @@ function buildPatchedDemoApp() {
     ],
   ];
 
-  // Normalize CRLF -> LF for reliable matching
-  patched = patched.replace(/\r\n/g, '\n');
   for (const [find, rep] of replacements) {
     if (patched.includes(find)) {
       patched = patched.replace(find, rep);
@@ -128,13 +106,13 @@ function buildPatchedDemoApp() {
     }
   }
 
-  diffLines.push('', '--- a/server.mjs (API routes)', '+++ b/server.mjs (API routes)');
+  diffLines.push('', '--- a/server.mjs (Demo API routes)', '+++ b/server.mjs (Demo API routes)');
   diffLines.push('- /api/demo-coupon -> HTTP 500 Crash');
-  diffLines.push('+ /api/demo-coupon -> HTTP 200 Validated JSON response');
+  diffLines.push('+ /api/demo-coupon -> HTTP 200 Validated JSON');
   diffLines.push('- /api/demo-checkout -> HTTP 500 Timeout');
   diffLines.push('+ /api/demo-checkout -> HTTP 200 Order confirmed');
-  diffLines.push('- /api/demo-race-checkout -> TOCTOU race (check -> await 120ms -> decrement => stock -1)');
-  diffLines.push('+ /api/demo-race-checkout -> Atomic stock lock (check & reserve before await => 1x 200 + 1x 409)');
+  diffLines.push('- /api/demo-race-checkout -> TOCTOU async gap (stock oversells to -1)');
+  diffLines.push('+ /api/demo-race-checkout -> Atomic stock lock (1x 200 + 1x 409 Sold Out)');
 
   return { html: patched, diff: diffLines.join('\n') };
 }
@@ -158,22 +136,19 @@ function readJsonBody(req) {
   });
 }
 
-async function stopWorkers() {
-  for (const proc of localWorkers) {
+function stopWorkers() {
+  for (const proc of activeWorkers) {
     try { proc.kill('SIGTERM'); } catch {}
   }
-  localWorkers = [];
+  activeWorkers = [];
   barriers.clear();
-  if (activeMode === 'daytona') {
-    await stopDaytonaSwarm();
-  }
-  activeMode = null;
   broadcast({ type: 'run_state', state: 'Stopped' });
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
 
+  // Static pages
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     return res.end(fs.readFileSync(path.join(__dirname, 'public/index.html')));
@@ -185,7 +160,12 @@ const server = http.createServer(async (req, res) => {
     return res.end(fs.readFileSync(path.join(__dirname, 'public/demo-app.html')));
   }
 
-  // Demo API endpoints: return 500 before Auto-Fix, 200 after Auto-Fix
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    return res.end();
+  }
+
+  // Built-in Demo Store API routes
   if (url.pathname === '/api/demo-coupon') {
     if (demoPatched) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -194,6 +174,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Coupon validation crashed' }));
   }
+
   if (url.pathname === '/api/demo-checkout') {
     if (demoPatched) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -203,16 +184,13 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ error: 'Payment processor timeout' }));
   }
 
-  // Synchronized Race-Condition Endpoint:
-  // Before Auto-Fix: classic TOCTOU bug (check stock -> async payment delay -> decrement) => oversells to -1!
-  // After Auto-Fix:  atomic stock reservation before async delay => 1st gets 200, 2nd gets 409 Sold Out!
   if (url.pathname === '/api/demo-race-checkout') {
     if (demoPatched) {
       if (demoStock <= 0) {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Sold out', remainingStock: demoStock }));
       }
-      demoStock--; // Atomic reservation before async work
+      demoStock--;
       await new Promise((r) => setTimeout(r, 120));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, remainingStock: demoStock }));
@@ -221,14 +199,13 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Sold out', remainingStock: demoStock }));
       }
-      await new Promise((r) => setTimeout(r, 120)); // Buggy async gap before decrement!
+      await new Promise((r) => setTimeout(r, 120));
       demoStock--;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, remainingStock: demoStock }));
     }
   }
 
-  // Reset built-in demo app back to buggy state for re-running demos
   if (req.method === 'POST' && url.pathname === '/api/demo-reset') {
     demoPatched = false;
     demoPatchedHtml = null;
@@ -237,53 +214,36 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ ok: true }));
   }
 
-  // Return saved key status (never exposes raw secrets) + non-secret config
+  // Config endpoints (never expose raw secrets on GET)
   if (req.method === 'GET' && url.pathname === '/api/config') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
-      hasDaytonaKey: Boolean(process.env.DAYTONA_API_KEY),
-      hasLlmKey: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
-      hasAlookCode: Boolean(process.env.ALOOK_ACCESS_CODE),
-      nosanaUrl: nosanaConfig.url || '',
-      nosanaModel: nosanaConfig.model || 'Qwen/Qwen2.5-Coder-7B-Instruct',
-      alookTarget: getAlookStatus().target || '',
+      hasLlmKey: Boolean(detectAiProvider()),
+      aiProvider: detectAiProvider(),
+      hasGithubToken: Boolean(process.env.GITHUB_TOKEN),
     }));
   }
 
-  // Persist keys to local .env and live process.env
   if (req.method === 'POST' && url.pathname === '/api/config/save') {
     try {
       const body = await readJsonBody(req);
       const toSave = {};
-      if (body.daytonaKey?.trim()) toSave.DAYTONA_API_KEY = body.daytonaKey.trim();
-      if (body.llmKey?.trim()) {
-        if (body.llmKey.trim().startsWith('sk-')) toSave.OPENAI_API_KEY = body.llmKey.trim();
-        else toSave.GEMINI_API_KEY = body.llmKey.trim();
+      const llm = (body.llmKey || '').trim();
+      if (llm) {
+        if (llm.startsWith('sk-ant-')) toSave.ANTHROPIC_API_KEY = llm;
+        else if (llm.startsWith('sk-')) toSave.OPENAI_API_KEY = llm;
+        else toSave.GEMINI_API_KEY = llm;
       }
-      if (body.nosanaUrl?.trim()) {
-        toSave.NOSANA_API_URL = body.nosanaUrl.trim();
-        nosanaConfig.url = body.nosanaUrl.trim();
+      if (body.githubToken?.trim()) {
+        toSave.GITHUB_TOKEN = body.githubToken.trim();
       }
-      if (body.nosanaModel?.trim()) {
-        toSave.NOSANA_MODEL = body.nosanaModel.trim();
-        nosanaConfig.model = body.nosanaModel.trim();
-      }
-      if (body.alookAccessCode?.trim()) toSave.ALOOK_ACCESS_CODE = body.alookAccessCode.trim();
-      if (body.alookTarget?.trim()) toSave.ALOOK_TARGET = body.alookTarget.trim();
-
       saveEnvKeys(toSave);
-      setAlookConfig({
-        accessCode: process.env.ALOOK_ACCESS_CODE || '',
-        target: process.env.ALOOK_TARGET || '',
-      });
-
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
         ok: true,
-        savedKeys: Object.keys(toSave),
-        hasDaytonaKey: Boolean(process.env.DAYTONA_API_KEY),
-        hasLlmKey: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
-        hasAlookCode: Boolean(process.env.ALOOK_ACCESS_CODE),
+        hasLlmKey: Boolean(detectAiProvider()),
+        aiProvider: detectAiProvider(),
+        hasGithubToken: Boolean(process.env.GITHUB_TOKEN),
       }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -291,189 +251,82 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Configure Nosana GPU + Official Alook Automation integrations
-  if (req.method === 'POST' && url.pathname === '/api/integrations') {
+  // Prepare target: GitHub repo URL, local folder path, or live HTTP(S) URL
+  if (req.method === 'POST' && url.pathname === '/api/target/prepare') {
     try {
-      const body = await readJsonBody(req);
-      if (typeof body.nosanaUrl === 'string') nosanaConfig.url = body.nosanaUrl.trim();
-      if (typeof body.nosanaModel === 'string' && body.nosanaModel.trim()) nosanaConfig.model = body.nosanaModel.trim();
-      const alook = setAlookConfig({
-        accessCode: body.alookAccessCode,
-        target: body.alookTarget || body.alookWebhookUrl,
-        as: body.alookAs,
-      });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({
-        ok: true,
-        nosana: { configured: Boolean(nosanaConfig.url), model: nosanaConfig.model },
-        alook,
-      }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: err.message }));
-    }
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/alook/channels') {
-    try {
-      const body = await readJsonBody(req);
-      if (body.alookAccessCode) setAlookConfig({ accessCode: body.alookAccessCode });
-      const data = await listAlookChannels();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, ...data }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: err.message }));
-    }
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/alook/test') {
-    try {
-      const body = await readJsonBody(req);
-      setAlookConfig({
-        accessCode: body.alookAccessCode,
-        target: body.alookTarget || body.alookWebhookUrl,
-        as: body.alookAs,
-      });
-      const result = await sendAlookTestAlert();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, result }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: err.message }));
-    }
-  }
-
-  // Closed-Loop Auto-Fix: patches either the active Daytona repo OR the built-in /demo-app
-  if (req.method === 'POST' && url.pathname === '/api/autofix') {
-    try {
-      await stopWorkers();
-      const { targetUrl = '', bugs = [], llmKey = '', nosanaUrl = '', nosanaModel = '' } = await readJsonBody(req);
-      const effectiveNosanaUrl = (nosanaUrl || nosanaConfig.url || '').trim();
-      const effectiveNosanaModel = (nosanaModel || nosanaConfig.model || '').trim();
-      const isDemoApp = targetUrl.includes('/demo-app');
-
-      if (!isDemoApp && hasActiveRepoSandbox()) {
-        const result = await applyAutoFixInDaytona({
-          bugs,
-          llmKey,
-          nosanaUrl: effectiveNosanaUrl,
-          nosanaModel: effectiveNosanaModel,
-          onLog: (text, error = false) => {
-            console.log('[autofix-daytona]', text);
-            broadcast({ type: 'repo_log', text, error });
-          },
-        });
-        notifyAlookFix({ summary: result.summary, appliedCount: result.appliedCount, provider: result.provider }).catch(() => {});
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify(result));
+      stopWorkers();
+      const { target = '', startCommand = '' } = await readJsonBody(req);
+      const clean = target.trim();
+      if (!clean) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Enter a GitHub repo URL, local folder path, or live URL.' }));
       }
 
-      if (isDemoApp) {
-        const brainTag = effectiveNosanaUrl ? 'Nosana GPU' : 'Auto-Fix';
-        broadcast({ type: 'repo_log', text: `[${brainTag}] Analyzing ${bugs.length || 'captured'} bug(s) in BuggyShop...` });
-        await new Promise((r) => setTimeout(r, 650));
-        const { html, diff } = buildPatchedDemoApp();
-        demoPatchedHtml = html;
-        demoPatched = true;
-        const summary = 'Fixed cart overflow, empty-cart TypeError, search/review sanitization, HTTP 500 APIs, and Stock=1 TOCTOU race lock.';
-        broadcast({ type: 'repo_log', text: `[${brainTag}] Patched 6 bugs in BuggyShop! Re-running 9 workflows to verify...` });
-        notifyAlookFix({ summary, appliedCount: 6, provider: effectiveNosanaUrl ? 'nosana-gpu' : 'daytona-local' }).catch(() => {});
+      const isGithub = /^https?:\/\/(www\.)?github\.com\/[^/]+\/[^/]+/i.test(clean);
+      const isLiveUrl = /^https?:\/\//i.test(clean) && !isGithub;
+
+      if (isLiveUrl) {
+        await stopActiveRepo();
+        if (clean.includes('/demo-app')) {
+          demoPatched = false;
+          demoPatchedHtml = null;
+          demoStock = 1;
+        }
+        broadcast({ type: 'target_log', text: `Target ready: ${clean}` });
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({
-          mode: 'demo',
-          provider: effectiveNosanaUrl ? 'nosana' : 'demo',
-          summary,
-          appliedCount: 6,
-          diff,
-        }));
+        return res.end(JSON.stringify({ previewUrl: clean, isRepo: false }));
       }
 
-      throw new Error('Auto-Fix works on the built-in /demo-app or any GitHub repo booted in Daytona.');
-    } catch (err) {
-      broadcast({ type: 'repo_log', text: `Auto-Fix error: ${err.message}`, error: true });
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: err.message }));
-    }
-  }
-
-  // Boot an untrusted GitHub repo inside an isolated Daytona sandbox
-  if (req.method === 'POST' && url.pathname === '/api/repo/launch') {
-    try {
-      const { repoUrl, port = 3000, startCommand = '', apiKey = '' } = await readJsonBody(req);
-      const result = await launchRepoInDaytona({
-        repoUrl,
-        port: Number(port) || 3000,
+      const info = await launchLocalRepo({
+        target: clean,
         startCommand,
-        apiKey,
-        onLog: (text, error = false) => {
-          console.log('[daytona-repo]', text);
-          broadcast({ type: 'repo_log', text, error });
+        onLog: (text) => {
+          console.log('[repo]', text);
+          broadcast({ type: 'target_log', text });
         },
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify(result));
+      return res.end(JSON.stringify({ ...info, isRepo: true }));
     } catch (err) {
-      broadcast({ type: 'repo_log', text: `Error: ${err.message}`, error: true });
+      broadcast({ type: 'target_log', text: `Error: ${err.message}`, error: true });
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: err.message }));
     }
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/repo/stop') {
-    await stopRepoSandbox();
-    broadcast({ type: 'repo_log', text: 'Daytona repo sandbox destroyed.' });
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true }));
-  }
-
+  // Start 9-screen Playwright swarm
   if (req.method === 'POST' && url.pathname === '/api/start') {
     try {
-      await stopWorkers();
-      const { targetUrl, mode = 'local', totalUsers = 9, previewToken = '', apiKey = '' } = await readJsonBody(req);
+      stopWorkers();
+      const { targetUrl, totalUsers = 9 } = await readJsonBody(req);
       if (!targetUrl) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Missing targetUrl' }));
       }
 
-      activeMode = mode;
-      currentTargetUrl = targetUrl;
       demoStock = 1;
       barriers.clear();
-      resetAlookDedupe();
       broadcast({ type: 'run_state', state: 'Running' });
 
-      // If user picked "Daytona fleet" without a public tunnel (PUBLIC_WS_URL), run the 9 local browsers against the live Daytona app sandbox!
-      const effectiveMode = (mode === 'daytona' && !process.env.PUBLIC_WS_URL) ? 'local' : mode;
-      if (effectiveMode !== mode) {
-        console.log('[server] PUBLIC_WS_URL not set — running 9 local Playwright browsers against Daytona sandbox.');
-      }
-
-      if (effectiveMode === 'local') {
-        activeMode = 'local';
-        const proc = spawn(process.execPath, [path.join(__dirname, 'worker.mjs')], {
-          env: {
-            ...process.env,
-            WS_URL: `ws://localhost:${PORT}/ws/worker`,
-            TARGET_URL: targetUrl,
-            PREVIEW_TOKEN: previewToken,
-            START_ID: '0',
-            USER_COUNT: String(totalUsers),
-            STREAM_LIMIT: '9',
-            DURATION_MS: '90000',
-          },
-          stdio: 'inherit',
-        });
-        localWorkers.push(proc);
-        proc.on('exit', () => {
-          localWorkers = localWorkers.filter((p) => p !== proc);
-          if (localWorkers.length === 0 && activeMode === 'local') {
-            broadcast({ type: 'run_state', state: 'Finished' });
-          }
-        });
-      } else if (effectiveMode === 'daytona') {
-        await startDaytonaSwarm({ targetUrl, totalUsers, previewToken, apiKey });
-      }
+      const proc = spawn(process.execPath, [path.join(__dirname, 'worker.mjs')], {
+        env: {
+          ...process.env,
+          WS_URL: `ws://127.0.0.1:${PORT}/ws/worker`,
+          TARGET_URL: targetUrl,
+          START_ID: '0',
+          USER_COUNT: String(totalUsers),
+          STREAM_LIMIT: '9',
+          DURATION_MS: '120000',
+        },
+        stdio: 'inherit',
+      });
+      activeWorkers.push(proc);
+      proc.on('exit', () => {
+        activeWorkers = activeWorkers.filter((p) => p !== proc);
+        if (activeWorkers.length === 0) {
+          broadcast({ type: 'run_state', state: 'Finished' });
+        }
+      });
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true }));
@@ -485,9 +338,104 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/api/stop') {
-    await stopWorkers();
+    stopWorkers();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true }));
+  }
+
+  // Closed-Loop Multimodal AI Auto-Fix (works on local/cloned repos AND built-in /demo-app)
+  if (req.method === 'POST' && url.pathname === '/api/autofix') {
+    try {
+      stopWorkers();
+      const { targetUrl = '', bugs = [], llmKey = '' } = await readJsonBody(req);
+      const isDemoApp = targetUrl.includes('/demo-app');
+      const repo = getActiveRepo();
+
+      if (!isDemoApp && repo) {
+        const { generateAIPatches } = await import('./autofix.mjs');
+        const files = collectRepoSourceFiles(12);
+        if (!files.length) throw new Error('No editable source files found in this repository.');
+
+        broadcast({ type: 'target_log', text: `AI analyzing ${bugs.length} issue(s) across ${files.length} files…` });
+        const patchPlan = await generateAIPatches({ bugs, files, llmKey });
+
+        let appliedCount = 0;
+        for (const edit of patchPlan.edits || []) {
+          const match = files.find((f) => f.path === edit.file || f.fullPath.endsWith(edit.file));
+          if (!match || !edit.find || !match.content.includes(edit.find)) continue;
+          match.content = match.content.replace(edit.find, edit.replace);
+          fs.writeFileSync(match.fullPath, match.content, 'utf8');
+          appliedCount++;
+        }
+
+        if (appliedCount === 0) {
+          throw new Error('AI returned edits that did not match the current source files.');
+        }
+
+        const diff = (await getRepoGitDiff()) ||
+          patchPlan.edits.map((e) => `--- ${e.file}\n- ${e.find}\n+ ${e.replace}`).join('\n\n');
+
+        const restarted = await restartActiveRepo((t) => broadcast({ type: 'target_log', text: t }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          mode: 'repo',
+          provider: patchPlan.provider,
+          summary: patchPlan.summary,
+          appliedCount,
+          diff,
+          previewUrl: restarted?.previewUrl || repo.previewUrl,
+          canCreatePr: true,
+        }));
+      }
+
+      if (isDemoApp) {
+        broadcast({ type: 'target_log', text: `Patching ${bugs.length || 'captured'} bug(s) in Demo Store…` });
+        await new Promise((r) => setTimeout(r, 600));
+        const { html, diff } = buildPatchedDemoApp();
+        demoPatchedHtml = html;
+        demoPatched = true;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          mode: 'demo',
+          provider: 'built-in',
+          summary: 'Fixed cart overflow, empty-cart TypeError, search/review sanitization, HTTP 500 APIs, and Stock=1 TOCTOU checkout race.',
+          appliedCount: 6,
+          diff,
+          previewUrl: targetUrl,
+          canCreatePr: false,
+        }));
+      }
+
+      throw new Error('Auto-Fix requires a GitHub repo URL, a local project folder, or the built-in Demo Store.');
+    } catch (err) {
+      broadcast({ type: 'target_log', text: `Auto-Fix error: ${err.message}`, error: true });
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // Create a real GitHub Pull Request from the verified AI patches
+  if (req.method === 'POST' && url.pathname === '/api/pr/create') {
+    try {
+      const repo = getActiveRepo();
+      if (!repo) {
+        throw new Error('PR creation requires a GitHub repo or local git repository target.');
+      }
+      const { summary, bugs = [], beforeScore = null, afterScore = null, githubToken = '' } = await readJsonBody(req);
+      const result = await createFixPullRequest({
+        repoDir: repo.repoDir,
+        summary,
+        bugs,
+        beforeScore,
+        afterScore,
+        githubToken,
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
   }
 
   res.writeHead(404);
@@ -501,8 +449,6 @@ wss.on('connection', (ws, req) => {
     dashboardClients.add(ws);
     ws.on('close', () => dashboardClients.delete(ws));
   } else if (req.url === '/ws/worker') {
-    workerClients.add(ws);
-    ws.on('close', () => workerClients.delete(ws));
     ws.on('message', (data) => {
       const text = data.toString();
       let msg = null;
@@ -518,7 +464,6 @@ wss.on('connection', (ws, req) => {
         if (!b.participants.find((p) => p.userId === msg.userId)) {
           b.participants.push({ userId: msg.userId, persona: msg.persona, ws });
         }
-        // Notify dashboard that this tile is locked & waiting at the barrier
         broadcast({
           type: 'barrier_wait',
           userId: msg.userId,
@@ -528,8 +473,8 @@ wss.on('connection', (ws, req) => {
         });
 
         if (b.participants.length >= expected) {
-          demoStock = 1; // Ensure fresh Stock=1 right before synchronized click
-          const fireAt = Date.now() + 260;
+          demoStock = 1;
+          const fireAt = Date.now() + 240;
           const goMsg = JSON.stringify({ type: 'barrier_go', barrierId: key, fireAt });
           for (const p of b.participants) {
             if (p.ws.readyState === 1) p.ws.send(goMsg);
@@ -554,22 +499,9 @@ wss.on('connection', (ws, req) => {
           const conflictCount = b.results.filter((r) => r.status === 409).length;
           const stocks = b.results.map((r) => r.remainingStock).filter((s) => typeof s === 'number');
           const minStock = stocks.length ? Math.min(...stocks) : 0;
-
           const raceBug = okCount > 1 || minStock < 0;
-          const wfName = '⚡ Sync Checkout Race';
+          const wfName = 'Sync Checkout Race';
           const raceError = `RACE CONDITION: ${okCount} simultaneous users bought 1 remaining item (final stock = ${minStock})`;
-
-          if (raceBug && getAlookStatus().configured) {
-            notifyAlookBug({
-              persona: 'Sync Race Pair',
-              workflowName: wfName,
-              error: raceError,
-              race: true,
-              targetUrl: currentTargetUrl,
-            })
-              .then((r) => { if (r.sent) broadcast({ type: 'alook_sent', error: raceError }); })
-              .catch(() => {});
-          }
 
           for (const r of b.results) {
             broadcast({
@@ -579,6 +511,9 @@ wss.on('connection', (ws, req) => {
               workflowName: wfName,
               passed: !raceBug,
               race: true,
+              category: 'race',
+              steps: r.steps || ['Added last item in stock', 'Opened Checkout', 'Synced at barrier', 'Clicked Complete Purchase simultaneously'],
+              screenshot: r.screenshot || null,
               error: raceBug ? raceError : undefined,
               note: !raceBug
                 ? `Atomic lock held (${okCount} confirmed, ${conflictCount} got 409 Sold Out)`
@@ -590,31 +525,18 @@ wss.on('connection', (ws, req) => {
         return;
       }
 
-      // Forward regular workflow bugs to Alook War Room if configured
-      if (msg && msg.type === 'workflow_end' && msg.passed === false && msg.error && getAlookStatus().configured) {
-        notifyAlookBug({
-          persona: msg.persona,
-          workflowName: msg.workflowName,
-          error: msg.error,
-          race: Boolean(msg.race),
-          targetUrl: currentTargetUrl,
-        })
-          .then((r) => { if (r.sent) broadcast({ type: 'alook_sent', error: msg.error }); })
-          .catch(() => {});
-      }
-
       broadcast(text);
     });
   }
 });
 
 process.on('SIGINT', async () => {
-  await stopWorkers();
-  await stopRepoSandbox();
+  stopWorkers();
+  await stopActiveRepo();
   process.exit(0);
 });
 
 server.listen(PORT, () => {
-  console.log(`\n🚀 SwarmQA Dashboard:  http://localhost:${PORT}`);
-  console.log(`🛒 Built-in Demo App:  http://localhost:${PORT}/demo-app\n`);
+  console.log(`\n✈ Preflight running at http://localhost:${PORT}`);
+  console.log(`  Built-in Demo Store:  http://localhost:${PORT}/demo-app\n`);
 });

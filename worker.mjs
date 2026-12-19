@@ -1,13 +1,12 @@
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 
-const WS_URL = process.env.WS_URL || 'ws://localhost:3000/ws/worker';
-const TARGET_URL = process.env.TARGET_URL || 'http://localhost:3000/demo-app';
+const WS_URL = process.env.WS_URL || 'ws://127.0.0.1:3000/ws/worker';
+const TARGET_URL = process.env.TARGET_URL || 'http://127.0.0.1:3000/demo-app';
 const START_ID = Number(process.env.START_ID || 0);
 const USER_COUNT = Number(process.env.USER_COUNT || 9);
 const STREAM_LIMIT = Number(process.env.STREAM_LIMIT || 9);
-const DURATION_MS = Number(process.env.DURATION_MS || 90000);
-const PREVIEW_TOKEN = process.env.PREVIEW_TOKEN || '';
+const DURATION_MS = Number(process.env.DURATION_MS || 120000);
 
 const PERSONAS = [
   { name: 'Mobile Shopper', viewport: { width: 390, height: 740 }, mobile: true, color: '#38bdf8', slow3g: false },
@@ -21,7 +20,6 @@ const PERSONAS = [
   { name: 'Nav Explorer', viewport: { width: 640, height: 480 }, mobile: false, color: '#6366f1', slow3g: false },
 ];
 
-// Discrete, realistic multi-step workflows that cycle inside each sandbox tile
 const WORKFLOWS = [
   { id: 'browse', name: 'Browse & Inspect Flow', kind: 'browse', steps: 4 },
   { id: 'nav', name: 'Multi-Page Navigation', kind: 'nav', steps: 4 },
@@ -40,8 +38,7 @@ const CLEAN_INPUTS = ['keyboard', 'webcam', 'test@example.com', 'Great product!'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-
-const barrierWaiters = new Map(); // barrierId -> [resolveFn, ...]
+const barrierWaiters = new Map();
 
 function connectWs() {
   return new Promise((resolve, reject) => {
@@ -81,30 +78,30 @@ function getCursorOverlayScript() {
     const color = __COLOR__;
 
     function ensureOverlay() {
-      if (document.getElementById('__swarm_overlay')) return;
+      if (document.getElementById('__preflight_overlay')) return;
       const style = document.createElement('style');
       style.textContent = `
-        #__swarm_cursor {
+        #__preflight_cursor {
           position: fixed; left: -100px; top: -100px; z-index: 2147483647;
           pointer-events: none; transition: left 70ms linear, top 70ms linear, transform 90ms ease;
         }
-        .__swarm_ripple {
+        .__preflight_ripple {
           position: fixed; pointer-events: none; z-index: 2147483646;
           border-radius: 9999px; transform: translate(-50%, -50%) scale(0.3);
           border: 3px solid ${color}; background: ${color}33;
           width: 44px; height: 44px; opacity: 0.95;
-          animation: __swarm_pop 480ms ease-out forwards;
+          animation: __preflight_pop 480ms ease-out forwards;
         }
-        @keyframes __swarm_pop {
+        @keyframes __preflight_pop {
           to { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
         }
       `;
       document.documentElement.appendChild(style);
 
       const root = document.createElement('div');
-      root.id = '__swarm_overlay';
+      root.id = '__preflight_overlay';
       const cursor = document.createElement('div');
-      cursor.id = '__swarm_cursor';
+      cursor.id = '__preflight_cursor';
 
       if (isMobile) {
         cursor.innerHTML = `<div style="width:28px;height:28px;margin-left:-14px;margin-top:-14px;border-radius:9999px;background:${color}55;border:2.5px solid ${color};box-shadow:0 0 10px ${color}88;"></div>`;
@@ -118,7 +115,7 @@ function getCursorOverlayScript() {
     function spawnRipple(x, y) {
       ensureOverlay();
       const r = document.createElement('div');
-      r.className = '__swarm_ripple';
+      r.className = '__preflight_ripple';
       r.style.left = x + 'px';
       r.style.top = y + 'px';
       document.documentElement.appendChild(r);
@@ -127,16 +124,13 @@ function getCursorOverlayScript() {
 
     window.addEventListener('mousemove', (e) => {
       ensureOverlay();
-      const c = document.getElementById('__swarm_cursor');
-      if (c) {
-        c.style.left = e.clientX + 'px';
-        c.style.top = e.clientY + 'px';
-      }
+      const c = document.getElementById('__preflight_cursor');
+      if (c) { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }
     }, true);
 
     window.addEventListener('mousedown', (e) => {
       ensureOverlay();
-      const c = document.getElementById('__swarm_cursor');
+      const c = document.getElementById('__preflight_cursor');
       if (c) {
         c.style.left = e.clientX + 'px';
         c.style.top = e.clientY + 'px';
@@ -160,40 +154,77 @@ async function smoothClick(page, locator) {
   const tx = box.x + box.width * (0.3 + Math.random() * 0.4);
   const ty = box.y + box.height * (0.3 + Math.random() * 0.4);
   await page.mouse.move(tx, ty, { steps: 9 }).catch(() => {});
-  await sleep(80);
+  await sleep(75);
   await page.mouse.click(tx, ty).catch(() => {});
 }
 
 async function smoothType(page, locator, text) {
   await smoothClick(page, locator);
   await locator.fill('').catch(() => {});
-  await page.keyboard.type(text, { delay: 28 }).catch(() => {});
+  await page.keyboard.type(text, { delay: 26 }).catch(() => {});
 }
 
 async function smoothScroll(page, deltaY) {
   for (let i = 0; i < 4; i++) {
     await page.mouse.wheel(0, deltaY / 4).catch(() => {});
-    await sleep(55);
+    await sleep(50);
   }
 }
 
-async function executeWorkflowStep(page, wf, stepIdx, persona, send) {
+async function captureFailureScreenshot(page) {
+  try {
+    const buf = await page.screenshot({ type: 'jpeg', quality: 60 });
+    return buf.toString('base64');
+  } catch {
+    return null;
+  }
+}
+
+async function runLayoutAndA11yProbe(page, isMobile) {
+  try {
+    return await page.evaluate((mobile) => {
+      const issues = [];
+      if (mobile && document.documentElement.scrollWidth > document.documentElement.clientWidth + 12) {
+        issues.push({
+          category: 'overflow',
+          error: `Mobile horizontal overflow (${document.documentElement.scrollWidth}px > ${document.documentElement.clientWidth}px)`,
+        });
+      }
+      const imgsNoAlt = [...document.querySelectorAll('img:not([alt])')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 12 && r.height > 12;
+      }).length;
+      if (imgsNoAlt > 0) {
+        issues.push({ category: 'a11y', error: `Accessibility: ${imgsNoAlt} visible image(s) missing alt attribute` });
+      }
+      return issues;
+    }, isMobile);
+  } catch {
+    return [];
+  }
+}
+
+async function executeWorkflowStep(page, wf, stepIdx, persona, send, steps) {
   const navBtns = await page.locator('nav button:visible, nav a:visible, [data-nav]:visible').all();
   const safeBtns = await page.locator('main button:visible:not(#checkoutBtn):not(#mysteryBtn), a:visible').all();
   const allBtns = await page.locator('button:visible, a:visible').all();
   const inputs = await page.locator('input:visible, textarea:visible').all();
-
   const verb = persona.mobile ? 'Tapped' : 'Clicked';
+
+  const logStep = (text) => {
+    steps.push(text);
+    send({ type: 'action', text });
+  };
 
   if (wf.kind === 'scroll') {
     const dir = stepIdx % 2 === 0 ? 280 : -200;
     await smoothScroll(page, dir);
-    send({ type: 'action', text: `${dir > 0 ? 'Scrolled down' : 'Scrolled up'} (${stepIdx + 1}/${wf.steps})` });
+    logStep(`${dir > 0 ? 'Scrolled down' : 'Scrolled up'} (${stepIdx + 1}/${wf.steps})`);
     if (navBtns.length && stepIdx === wf.steps - 1) {
       const btn = pick(navBtns);
       const lbl = ((await btn.innerText().catch(() => '')) || 'tab').trim().slice(0, 20);
       await smoothClick(page, btn);
-      send({ type: 'action', text: `${verb} "${lbl}"` });
+      logStep(`${verb} "${lbl}"`);
     }
     return;
   }
@@ -202,13 +233,13 @@ async function executeWorkflowStep(page, wf, stepIdx, persona, send) {
     const btn = navBtns[stepIdx % navBtns.length];
     const lbl = ((await btn.innerText().catch(() => '')) || 'nav').trim().slice(0, 20);
     await smoothClick(page, btn);
-    send({ type: 'action', text: `Switched view → ${lbl}` });
+    logStep(`Switched view → ${lbl}`);
     return;
   }
 
   if (wf.kind === 'reload' && stepIdx === 2) {
     await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
-    send({ type: 'action', text: 'Reloaded page & verified state' });
+    logStep('Reloaded page & verified state');
     return;
   }
 
@@ -216,11 +247,11 @@ async function executeWorkflowStep(page, wf, stepIdx, persona, send) {
     const el = inputs[0];
     const val = wf.kind === 'search_clean' ? pick(CLEAN_INPUTS) : pick(FUZZ_INPUTS);
     await smoothType(page, el, val);
-    send({ type: 'action', text: `Typed "${val}"` });
+    logStep(`Typed "${val}" into search`);
     const goBtn = page.locator('#searchBtn:visible, button[type="submit"]:visible').first();
     if (await goBtn.count()) {
       await smoothClick(page, goBtn);
-      send({ type: 'action', text: 'Submitted search' });
+      logStep('Submitted search');
     }
     return;
   }
@@ -229,12 +260,12 @@ async function executeWorkflowStep(page, wf, stepIdx, persona, send) {
     const el = pick(inputs);
     const val = wf.kind === 'coupon' ? 'FREE100' : pick(FUZZ_INPUTS);
     await smoothType(page, el, val);
-    send({ type: 'action', text: `Entered "${val.slice(0, 20)}"` });
+    logStep(`Entered "${val.slice(0, 22)}"`);
     if (allBtns.length) {
       const btn = pick(allBtns);
       const lbl = ((await btn.innerText().catch(() => '')) || 'Submit').trim().slice(0, 20);
       await smoothClick(page, btn);
-      send({ type: 'action', text: `${verb} "${lbl}"` });
+      logStep(`${verb} "${lbl}"`);
     }
     return;
   }
@@ -243,27 +274,26 @@ async function executeWorkflowStep(page, wf, stepIdx, persona, send) {
     const cartNav = page.locator('[data-nav="checkout"]:visible').first();
     if (stepIdx === 0 && (await cartNav.count())) {
       await smoothClick(page, cartNav);
-      send({ type: 'action', text: 'Opened Cart & Checkout' });
+      logStep('Opened Cart & Checkout');
       return;
     }
     const checkoutBtn = page.locator('#checkoutBtn:visible').first();
     if (await checkoutBtn.count()) {
       await smoothClick(page, checkoutBtn);
-      send({ type: 'action', text: `${verb} "Complete Purchase"` });
+      logStep(`${verb} "Complete Purchase"`);
       return;
     }
   }
 
-  // Default browse / safe interaction flow
   const pool = wf.kind === 'browse' && safeBtns.length ? safeBtns : allBtns;
   if (pool.length) {
     const btn = pick(pool);
     const lbl = ((await btn.innerText().catch(() => '')) || 'button').trim().slice(0, 22);
     await smoothClick(page, btn);
-    send({ type: 'action', text: `${verb} "${lbl}"` });
+    logStep(`${verb} "${lbl}"`);
   } else {
     await smoothScroll(page, 220);
-    send({ type: 'action', text: 'Browsed page' });
+    logStep('Browsed page');
   }
 }
 
@@ -282,7 +312,6 @@ async function runUser(browser, ws, userId) {
     viewport: persona.viewport,
     isMobile: persona.mobile,
     hasTouch: persona.mobile,
-    extraHTTPHeaders: PREVIEW_TOKEN ? { 'X-Daytona-Preview-Token': PREVIEW_TOKEN } : undefined,
   });
 
   if (shouldStream) {
@@ -295,28 +324,26 @@ async function runUser(browser, ws, userId) {
 
   const page = await context.newPage();
 
-  // Track bugs scoped to the currently executing workflow
   let currentWorkflowBugs = [];
-  const recordBug = (errorText) => {
-    if (!currentWorkflowBugs.includes(errorText)) {
-      currentWorkflowBugs.push(errorText);
+  const recordBug = (category, errorText) => {
+    if (!currentWorkflowBugs.some((b) => b.error === errorText)) {
+      currentWorkflowBugs.push({ category, error: errorText });
     }
   };
 
-  page.on('pageerror', (err) => recordBug(err.message));
+  page.on('pageerror', (err) => recordBug('crash', err.message));
   page.on('console', (msg) => {
-    if (msg.type() === 'error') recordBug(msg.text());
+    if (msg.type() === 'error') recordBug('console', msg.text());
   });
   page.on('response', (res) => {
     if (res.status() >= 400) {
       try {
         const p = new URL(res.url()).pathname;
-        // Ignore harmless missing favicons and healthy 409 Sold Out lock responses
         if (p === '/favicon.ico') return;
         if (p === '/api/demo-race-checkout' && res.status() === 409) return;
-        recordBug(`HTTP ${res.status()} ${res.request().method()} ${p}`);
+        recordBug('http', `HTTP ${res.status()} ${res.request().method()} ${p}`);
       } catch {
-        recordBug(`HTTP ${res.status()}`);
+        recordBug('http', `HTTP ${res.status()}`);
       }
     }
   });
@@ -356,44 +383,50 @@ async function runUser(browser, ws, userId) {
   const deadline = Date.now() + DURATION_MS;
   let wfOffset = userId;
   let runNumber = 0;
+  let probedLayoutOnce = false;
 
   async function runSyncCheckoutRace(roundIdx) {
     const barrierId = `checkout-race-${roundIdx}`;
-    send({ type: 'workflow_start', workflowName: '⚡ Sync Checkout Race', runNumber });
+    const steps = [];
+    send({ type: 'workflow_start', workflowName: 'Sync Checkout Race', runNumber });
     send({ type: 'action', text: 'Staging simultaneous checkout…' });
 
     await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    steps.push(`Opened ${TARGET_URL}`);
     const addBtn = page.locator('.add-cart:visible').first();
     const cartNav = page.locator('[data-nav="checkout"]:visible').first();
     if (!(await addBtn.count()) || !(await cartNav.count())) return false;
 
     await smoothClick(page, addBtn);
+    steps.push('Added last item in stock to cart');
     send({ type: 'action', text: 'Added last item in stock' });
-    await sleep(220);
+    await sleep(200);
 
     await smoothClick(page, cartNav);
+    steps.push('Navigated to Cart & Checkout');
     send({ type: 'action', text: 'Opened Cart & Checkout' });
-    await sleep(220);
+    await sleep(200);
 
     const emailEl = page.locator('#emailInput:visible').first();
     if (await emailEl.count()) {
-      await smoothType(page, emailEl, `user${userId}@swarmqa.dev`);
+      await smoothType(page, emailEl, `user${userId}@preflight.dev`);
+      steps.push(`Entered email user${userId}@preflight.dev`);
     }
 
-    // Hover cursor directly over Complete Purchase and pause at the Sync Barrier!
     const checkoutBtn = page.locator('#checkoutBtn:visible').first();
     await checkoutBtn.scrollIntoViewIfNeeded({ timeout: 1500 }).catch(() => {});
     const box = await checkoutBtn.boundingBox().catch(() => null);
     if (box) {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 }).catch(() => {});
     }
-    send({ type: 'action', text: '⏳ Locked on Checkout — waiting for partner…' });
+    send({ type: 'action', text: 'Waiting at Sync Barrier…' });
 
     const go = await waitForBarrier(ws, barrierId, 2, userId, label);
     const delay = Math.max(0, (go.fireAt || Date.now()) - Date.now());
     if (delay > 0) await sleep(delay);
 
-    send({ type: 'action', text: '⚡ Clicking Checkout simultaneously!' });
+    steps.push('Clicked Complete Purchase simultaneously at sync barrier');
+    send({ type: 'action', text: 'Clicking Checkout simultaneously!' });
     const respPromise = page.waitForResponse((r) => r.url().includes('/api/demo-race-checkout'), { timeout: 4000 }).catch(() => null);
     if (box) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2).catch(() => {});
@@ -411,6 +444,9 @@ async function runUser(browser, ws, userId) {
       } catch {}
     }
 
+    await sleep(180);
+    const screenshot = remainingStock !== null && remainingStock < 0 ? await captureFailureScreenshot(page) : null;
+
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'barrier_result',
@@ -419,9 +455,11 @@ async function runUser(browser, ws, userId) {
         persona: label,
         status,
         remainingStock,
+        steps,
+        screenshot,
       }));
     }
-    await sleep(1600);
+    await sleep(1500);
     return true;
   }
 
@@ -429,7 +467,6 @@ async function runUser(browser, ws, userId) {
     while (Date.now() < deadline && ws.readyState === WebSocket.OPEN) {
       runNumber++;
 
-      // Tiles 0 & 4 run a synchronized Checkout Race on cycle 1 & cycle 4!
       if ((userId === 0 || userId === 4) && (runNumber === 1 || runNumber === 4)) {
         const ranRace = await runSyncCheckoutRace(runNumber);
         if (ranRace) continue;
@@ -438,42 +475,65 @@ async function runUser(browser, ws, userId) {
       const wf = WORKFLOWS[wfOffset % WORKFLOWS.length];
       wfOffset++;
       currentWorkflowBugs = [];
+      const steps = [];
 
       send({ type: 'workflow_start', workflowName: wf.name, runNumber });
       send({ type: 'action', text: `Starting: ${wf.name}` });
 
+      const t0 = performance.now();
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      const loadMs = Math.round(performance.now() - t0);
+      steps.push(`Opened ${TARGET_URL} (${loadMs}ms)`);
       await page.mouse.move(persona.viewport.width / 2, 110, { steps: 4 }).catch(() => {});
+
+      // One-time gentle mobile overflow / a11y audit on external apps
+      if (!probedLayoutOnce && !TARGET_URL.includes('/demo-app')) {
+        probedLayoutOnce = true;
+        const auditIssues = await runLayoutAndA11yProbe(page, persona.mobile);
+        for (const ai of auditIssues) recordBug(ai.category, ai.error);
+      }
 
       for (let step = 0; step < wf.steps; step++) {
         if (Date.now() >= deadline || ws.readyState !== WebSocket.OPEN) break;
-        await executeWorkflowStep(page, wf, step, persona, send);
-        await sleep(420 + Math.random() * 380);
-        // Stop workflow early as soon as a real bug is caught so the tile flashes red immediately!
+        await executeWorkflowStep(page, wf, step, persona, send, steps);
+        await sleep(400 + Math.random() * 360);
         if (currentWorkflowBugs.length > 0) break;
       }
 
       if (currentWorkflowBugs.length > 0) {
-        const primaryErr = currentWorkflowBugs[0];
+        const primary = currentWorkflowBugs[0];
+        const screenshot = await captureFailureScreenshot(page);
         send({
           type: 'workflow_end',
           workflowName: wf.name,
           passed: false,
-          error: primaryErr,
+          category: primary.category,
+          error: primary.error,
+          steps,
+          screenshot,
+          loadMs,
+          pageUrl: page.url(),
         });
       } else {
         send({
           type: 'workflow_end',
           workflowName: wf.name,
           passed: true,
+          loadMs,
         });
       }
 
-      // Brief pause so the green PASS or red BUG flash + fly animation reads clearly
-      await sleep(1100);
+      await sleep(1050);
     }
   } catch (err) {
-    send({ type: 'workflow_end', workflowName: 'Session', passed: false, error: err.message.slice(0, 120) });
+    send({
+      type: 'workflow_end',
+      workflowName: 'Session',
+      passed: false,
+      category: 'crash',
+      error: err.message.slice(0, 140),
+      steps: ['Session runtime error'],
+    });
   } finally {
     send({ type: 'status', active: false });
     await context.close().catch(() => {});
@@ -487,7 +547,7 @@ async function main() {
   const tasks = [];
   for (let i = 0; i < USER_COUNT; i++) {
     tasks.push(runUser(browser, ws, START_ID + i));
-    await sleep(160);
+    await sleep(140);
   }
 
   await Promise.allSettled(tasks);

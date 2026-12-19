@@ -1,34 +1,54 @@
 /**
- * AI Patch Generator (zero external deps — uses native fetch)
- * Priority:
- *   1. Nosana GPU Endpoint (nosanaUrl / NOSANA_API_URL) — OpenAI-compatible vLLM / Ollama on Nosana
- *   2. OpenAI (OPENAI_API_KEY, key starts with sk-)
- *   3. Gemini (GEMINI_API_KEY)
+ * Multimodal AI Bug Patcher (zero external deps — native fetch)
+ * Auto-detects provider from the API key:
+ *   - sk-ant-... -> Anthropic Claude Sonnet (vision + code)
+ *   - sk-...     -> OpenAI GPT-4o-mini (vision + code)
+ *   - otherwise  -> Google Gemini 2.5 Flash (vision + code)
  */
 
-export async function generateAIPatches({ bugs, files, llmKey = '', nosanaUrl = '', nosanaModel = '' }) {
-  const endpoint = (nosanaUrl || process.env.NOSANA_API_URL || '').trim().replace(/\/+$/, '');
-  const key = (llmKey || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim();
+export async function generateAIPatches({ bugs = [], files = [], llmKey = '' }) {
+  const key = (
+    llmKey ||
+    process.env.ANTHROPIC_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    ''
+  ).trim();
 
-  if (!endpoint && !key) {
-    throw new Error('Provide a Nosana GPU URL (NOSANA_API_URL) or a GEMINI_API_KEY / OPENAI_API_KEY to auto-fix external Daytona repos.');
+  if (!key) {
+    throw new Error('Add an AI API key (Gemini, OpenAI, or Anthropic) in Settings to auto-fix repositories.');
   }
+
+  // Up to 2 captured failure screenshots so the AI can visually see the bugs
+  const screenshots = bugs
+    .map((b) => b.screenshot)
+    .filter((s) => typeof s === 'string' && s.length > 100)
+    .slice(0, 2);
+
+  const bugReport = bugs.slice(0, 12).map((b) => ({
+    category: b.category || 'bug',
+    workflow: b.workflow || b.workflowName || 'Workflow',
+    persona: b.persona || 'User',
+    error: b.error,
+    steps: Array.isArray(b.steps) ? b.steps.slice(0, 8) : [],
+  }));
 
   const fileBundle = files
     .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 12000)}`)
     .join('\n\n');
 
   const prompt = [
-    'You are an autonomous QA & software engineer fixing bugs caught by a live browser swarm.',
-    'Analyze the captured bugs and source files below, then return ONLY valid JSON with this exact shape:',
-    '{ "summary": "short 1-line summary", "edits": [ { "file": "relative/path", "find": "exact substring to replace", "replace": "fixed replacement", "reason": "why this fixes the bug" } ] }',
+    'You are an autonomous QA & software engineer fixing bugs caught by a live 9-browser test swarm.',
+    'Inspect the captured bugs, reproduction steps, screenshots (if attached), and source files below.',
+    'Return ONLY valid JSON with this exact shape:',
+    '{ "summary": "concise 1-line summary of fixes", "edits": [ { "file": "relative/path", "find": "exact substring to replace", "replace": "fixed replacement", "reason": "why this fixes the bug" } ] }',
     'Rules:',
     '- Each "find" MUST match an exact substring in that file.',
-    '- Keep edits minimal, safe, and directly targeted at the captured errors.',
+    '- Keep edits minimal, safe, and directly targeted at the captured errors (including atomic locks for race conditions).',
     '- Return raw JSON only (no markdown fences).',
     '',
     'CAPTURED BUGS:',
-    JSON.stringify(bugs.slice(0, 12), null, 2),
+    JSON.stringify(bugReport, null, 2),
     '',
     'SOURCE FILES:',
     fileBundle,
@@ -37,30 +57,41 @@ export async function generateAIPatches({ bugs, files, llmKey = '', nosanaUrl = 
   let rawText = '';
   let provider = 'gemini';
 
-  if (endpoint) {
-    // Nosana decentralized GPU (vLLM / Ollama OpenAI-compatible endpoint)
-    provider = 'nosana';
-    const chatUrl = endpoint.endsWith('/chat/completions')
-      ? endpoint
-      : `${endpoint.endsWith('/v1') ? endpoint : endpoint + '/v1'}/chat/completions`;
-    const model = (nosanaModel || process.env.NOSANA_MODEL || 'Qwen/Qwen2.5-Coder-7B-Instruct').trim();
-    const headers = { 'Content-Type': 'application/json' };
-    if (key) headers.Authorization = `Bearer ${key}`;
-
-    const res = await fetch(chatUrl, {
+  if (key.startsWith('sk-ant-')) {
+    provider = 'anthropic';
+    const content = [{ type: 'text', text: prompt }];
+    for (const b64 of screenshots) {
+      content.push({
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/jpeg', data: b64 },
+      });
+    }
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+      },
       body: JSON.stringify({
-        model,
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 4096,
         temperature: 0.1,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content }],
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || `Nosana GPU HTTP ${res.status}`);
-    rawText = data.choices?.[0]?.message?.content || '';
+    if (!res.ok) throw new Error(data.error?.message || `Anthropic HTTP ${res.status}`);
+    rawText = data.content?.find((c) => c.type === 'text')?.text || '';
   } else if (key.startsWith('sk-')) {
     provider = 'openai';
+    const content = [{ type: 'text', text: prompt }];
+    for (const b64 of screenshots) {
+      content.push({
+        type: 'image_url',
+        image_url: { url: `data:image/jpeg;base64,${b64}`, detail: 'low' },
+      });
+    }
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -68,7 +99,7 @@ export async function generateAIPatches({ bugs, files, llmKey = '', nosanaUrl = 
         model: 'gpt-4o-mini',
         temperature: 0.1,
         response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content }],
       }),
     });
     const data = await res.json();
@@ -76,13 +107,17 @@ export async function generateAIPatches({ bugs, files, llmKey = '', nosanaUrl = 
     rawText = data.choices?.[0]?.message?.content || '';
   } else {
     provider = 'gemini';
+    const parts = [{ text: prompt }];
+    for (const b64 of screenshots) {
+      parts.push({ inline_data: { mime_type: 'image/jpeg', data: b64 } });
+    }
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ parts }],
           generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
         }),
       }

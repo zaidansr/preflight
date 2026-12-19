@@ -1,18 +1,21 @@
 {
-  "name": "2026-12-17-explain-daytona-and-docker-i-caecdc77",
+  "name": "preflight",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Autonomous 9-screen UI tester, race-condition hunter, and AI self-healing PR creator.",
+  "main": "server.mjs",
+  "bin": {
+    "preflight": "./bin/preflight.mjs"
+  },
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node bin/preflight.mjs",
+    "serve": "node server.mjs",
     "worker": "node worker.mjs"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": ["qa", "playwright", "ai", "testing", "race-condition", "autofix"],
+  "author": "zaidansr",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
-    "@daytona/sdk": "^2.16.0",
     "playwright": "^1.66.1",
     "ws": "^8.23.3"
   }
