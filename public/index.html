@@ -175,52 +175,26 @@
 
     /* ==================== AWARD-WINNING WHITE 3D INTERLOCKING HERO ==================== */
     #heroScreen {
-      background:
-        radial-gradient(circle at 76% 46%, rgba(37, 99, 235, 0.07), transparent 44%),
-        radial-gradient(circle at 65% 68%, rgba(234, 179, 8, 0.08), transparent 42%),
-        radial-gradient(circle at 20% 25%, rgba(16, 185, 129, 0.05), transparent 40%),
-        #ffffff;
+      background: white;
       color: #0f172a;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
     }
-    #heroScreen::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background-image:
-        linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
-      background-size: 48px 48px;
-      mask-image: radial-gradient(ellipse 75% 75% at 55% 50%, #000 30%, transparent 85%);
-    }
-
-    /* 3D Isometric Tetris Puzzle Stage — HUGE & CENTERED */
     .iso-stage {
-      width: min(92vw, 620px);
-      height: 430px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      width: min(98vw, 740px, 84vh);
+      aspect-ratio: 660 / 440;
       position: relative;
     }
-    #tetrisSvg {
-      width: 100%;
-      height: 100%;
-      overflow: visible;
-    }
-    .tetris-piece {
-      cursor: pointer;
-      transition: transform 680ms cubic-bezier(.22, 1.28, .36, 1), filter 320ms ease;
-      filter: drop-shadow(0 0 22px var(--glow)) drop-shadow(0 18px 28px var(--glow-soft));
-    }
-    .tetris-piece.is-exploded {
-      transform: translate(var(--ex), var(--ey));
-    }
-    .tetris-piece:not(.is-exploded).is-active,
-    .tetris-piece:not(.is-exploded):hover {
-      transform: translate(0px, -24px);
-      filter: drop-shadow(0 0 38px var(--glow)) drop-shadow(0 30px 44px var(--glow));
+    #tetrisSvg { width: 100%; height: 100%; overflow: visible; }
+    #tetrisSvg [data-idx] { cursor: pointer; }
+    #tetrisSvg .brand { pointer-events: none; }
+    #tetrisSvg .brand rect { transition: stroke-opacity 200ms; }
+    #tetrisSvg .brand.is-active rect { stroke-opacity: 1; }
+    @media (max-width: 480px) {
+      #heroScreen #toggleExplodeBtn, #heroScreen #heroSetupBtnTop {
+        font-size: 10px;
+        padding-inline: 8px;
+      }
     }
 
     /* Scroll cue bounce */
@@ -272,7 +246,7 @@
 
       <!-- HUGE CENTERED 3D INTERLOCKING TETRIS PUZZLE SQUARE -->
       <div class="iso-stage my-1" id="isoStage">
-        <svg id="tetrisSvg" viewBox="-310 -150 620 420" xmlns="http://www.w3.org/2000/svg"></svg>
+        <svg id="tetrisSvg" viewBox="-330 -90 660 440" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
 
       <!-- Compact Active Sponsor Readout -->
@@ -1185,13 +1159,9 @@
         top: ['#60a5fa', '#2563eb'],
         left: '#1d4ed8',
         right: '#1e3a8a',
-        ink: '#ffffff',
-        glow: 'rgba(37, 99, 235, 0.85)',
-        glowSoft: 'rgba(59, 130, 246, 0.45)',
-        explode: [-52, -46],
-        // L-tetromino (top-left)
-        cells: [[0, 0], [0, 1], [0, 2], [1, 0]],
-        labelCell: [0.35, 1.05],
+        explode: [-32,-47],
+        outline: [[0,0],[3,0],[3,1],[1,1],[1,2],[0,2]],
+        anchor: [1.18,0.52],
         desc: 'Qwen2.5-Coder inspects captured UI crashes and race conditions across your repo to generate surgical code patches.',
       },
       {
@@ -1202,13 +1172,9 @@
         top: ['#fdba74', '#f97316'],
         left: '#ea580c',
         right: '#9a3412',
-        ink: '#ffffff',
-        glow: 'rgba(249, 115, 22, 0.88)',
-        glowSoft: 'rgba(251, 146, 60, 0.45)',
-        explode: [58, -32],
-        // J-tetromino (right side)
-        cells: [[0, 3], [1, 3], [2, 3], [2, 2]],
-        labelCell: [1.35, 2.95],
+        explode: [58,-17],
+        outline: [[3,0],[4,0],[4,3],[2,3],[2,2],[3,2]],
+        anchor: [3.48,1.62],
         desc: 'Streams PII-scrubbed UI bugs, synchronized race alerts, and verified fix receipts directly to your team and agents.',
       },
       {
@@ -1219,13 +1185,9 @@
         top: ['#6ee7b7', '#10b981'],
         left: '#059669',
         right: '#065f46',
-        ink: '#ffffff',
-        glow: 'rgba(16, 185, 129, 0.88)',
-        glowSoft: 'rgba(52, 211, 153, 0.48)',
-        explode: [-56, 18],
-        // S-tetromino (interlocking center-left)
-        cells: [[1, 1], [1, 2], [2, 0], [2, 1]],
-        labelCell: [1.7, 1.15],
+        explode: [-60,4],
+        outline: [[1,1],[3,1],[3,2],[2,2],[2,3],[0,3],[0,2],[1,2]],
+        anchor: [1.42,1.89],
         desc: 'Hosts open-source vLLM inference on decentralized RTX 4090 GPUs so your autonomous fixer runs with zero rate limits.',
       },
       {
@@ -1236,13 +1198,9 @@
         top: ['#fef08a', '#facc15'],
         left: '#eab308',
         right: '#a16207',
-        ink: '#0f172a',
-        glow: 'rgba(250, 204, 21, 0.92)',
-        glowSoft: 'rgba(234, 179, 8, 0.52)',
-        explode: [26, 56],
-        // I-tetromino (solid foundation bar across bottom)
-        cells: [[3, 0], [3, 1], [3, 2], [3, 3]],
-        labelCell: [3.2, 1.85],
+        explode: [-4,50],
+        outline: [[0,3],[4,3],[4,4],[0,4]],
+        anchor: [2,3.5],
         desc: 'Clones and boots untrusted GitHub repos in milliseconds, isolates the 9-screen swarm, applies patches, and re-verifies.',
       },
     ];
@@ -1252,77 +1210,123 @@
     let heroHoverLock = false;
     let isExploded = true;
 
-    // Crisp 2:1 isometric projection: (col, row, z) -> (u, v)
-    const CELL = 68;
-    const EXTRUDE = 40;
-    const iso = (c, r, z = 0) => [
-      (c - r) * CELL * 0.92,
-      (c + r) * CELL * 0.48 - z,
-    ];
-    const pts = (arr) => arr.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-
-    function buildTetrisPuzzle() {
-      const defs = HERO_SPONSORS.map((s, i) => `
-        <linearGradient id="tg${i}" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="${s.top[0]}"/>
-          <stop offset="100%" stop-color="${s.top[1]}"/>
-        </linearGradient>
-      `).join('');
-
-      // Base soft ambient shadow plate under the assembled 4x4 square
-      const basePoly = pts([iso(0, 0, -14), iso(4, 0, -14), iso(4, 4, -14), iso(0, 4, -14)]);
-      let html = `<defs>${defs}</defs><polygon points="${basePoly}" fill="rgba(15,23,42,0.06)" style="filter:blur(14px)"/>`;
-
-      // Painter's order: draw back pieces first (Qwen -> Alook -> Nosana -> Daytona)
-      HERO_SPONSORS.forEach((s, idx) => {
-        const cellSet = new Set(s.cells.map(([r, c]) => `${r},${c}`));
-        // Sort cells back-to-front by (r + c) so internal faces never overlap wrongly
-        const sorted = [...s.cells].sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
-        let mesh = '';
-
-        for (const [r, c] of sorted) {
-          const pad = 0.03;
-          const c0 = c + pad, c1 = c + 1 - pad;
-          const r0 = r + pad, r1 = r + 1 - pad;
-
-          // Left-front wall (facing +r) — only draw if no sibling cell at (r+1, c)
-          if (!cellSet.has(`${r + 1},${c}`)) {
-            const p = pts([iso(c0, r1, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c1, r1, 0), iso(c0, r1, 0)]);
-            mesh += `<polygon points="${p}" fill="${s.left}" stroke="rgba(255,255,255,0.22)" stroke-width="0.9" stroke-linejoin="round"/>`;
-          }
-          // Right-front wall (facing +c) — only draw if no sibling cell at (r, c+1)
-          if (!cellSet.has(`${r},${c + 1}`)) {
-            const p = pts([iso(c1, r0, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c1, r1, 0), iso(c1, r0, 0)]);
-            mesh += `<polygon points="${p}" fill="${s.right}" stroke="rgba(255,255,255,0.16)" stroke-width="0.9" stroke-linejoin="round"/>`;
-          }
-          // Glossy top face with subtle bevel highlight
-          const topP = pts([iso(c0, r0, EXTRUDE), iso(c1, r0, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c0, r1, EXTRUDE)]);
-          mesh += `<polygon points="${topP}" fill="url(#tg${idx})" stroke="rgba(255,255,255,0.58)" stroke-width="1.2" stroke-linejoin="round"/>`;
-        }
-
-        // Brand badge floating cleanly on the top face
-        const [lx, ly] = iso(s.labelCell[1] + 0.5, s.labelCell[0] + 0.5, EXTRUDE + 3);
-        mesh += `
-          <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})">
-            <rect x="-48" y="-13" width="96" height="24" rx="12" fill="rgba(15,23,42,0.82)" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>
-            <circle cx="-34" cy="-1" r="4" fill="${s.top[0]}"/>
-            <text x="6" y="3" text-anchor="middle" fill="#ffffff" font-family="Inter,sans-serif" font-size="11" font-weight="700">${s.short}</text>
-          </g>
-        `;
-
-        html += `<g class="tetris-piece is-exploded" data-idx="${idx}" style="--glow:${s.glow}; --glow-soft:${s.glowSoft}; --ex:${s.explode[0]}px; --ey:${s.explode[1]}px;">${mesh}</g>`;
-      });
-
-      tetrisSvg.innerHTML = html;
+    // Project continuous clockwise outlines. Round each corner in the ground plane.
+    const projectHero = (x, y) => [(x - y) * 66, (x + y) * 36];
+    function heroContour(points) {
+      return points.map(([x,y], i) => {
+        const near = ([u,v]) => projectHero(x + Math.sign(u-x)*.135, y + Math.sign(v-y)*.135);
+        const before = near(points[(i + points.length - 1) % points.length]);
+        const after = near(points[(i+1) % points.length]);
+        return `${i ? 'L' : 'M'}${before} Q${projectHero(x,y)} ${after}`;
+      }).join(' ') + 'Z';
     }
 
+    const heroMarks = [
+      '<g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round">' +
+        [0,120,240].map(a => `<path transform="rotate(${a})" d="M-4 -2 L-7 -7 L-2 -7 L1 -12 L6 -3 L3 2"/>`).join('') + '</g>',
+      '<path fill-rule="evenodd" d="M0 -11 L11 9 H5 L0 -1 L-5 9 H-11 Z"/><circle cy="6" r="2.5"/>',
+      '<path d="M-10 9 V-9 H-5 L5 1 V-9 H10 V9 H5 L-5 -1 V9 Z"/>',
+      '<path d="M-10 -9 H0 A9 9 0 0 1 0 9 H-10 L-7 4 H0 A4 4 0 0 0 0 -4 H-7 Z M-11 -2 H0 L-2 2 H-11 Z"/>'
+    ];
+    const heroDepth = 36;
+    const heroLift = 14;
+    const heroParts = HERO_SPONSORS.map(() => ({walls: [], lift: 0}));
+    function buildTetrisPuzzle() {
+      const defs = HERO_SPONSORS.map((s,i) => `
+        <path id="shape${i}" d="${heroContour(s.outline)}"/>
+        <linearGradient id="cap${i}" x1="10%" y1="0%" x2="65%" y2="100%">
+          <stop stop-color="${s.top[0]}"/><stop offset=".62" stop-color="${s.top[1]}"/>
+          <stop offset="1" stop-color="${s.color}"/>
+        </linearGradient>
+        <linearGradient id="wall${i}">
+          <stop stop-color="${s.color}"/><stop offset=".21" stop-color="${s.left}"/>
+          <stop offset=".49" stop-color="${s.left}"/><stop offset=".53" stop-color="${s.right}"/>
+          <stop offset=".92" stop-color="${s.right}"/><stop offset="1" stop-color="${s.left}"/>
+        </linearGradient>`).join('');
+      let svg = `<defs>${defs}
+        <linearGradient id="heroRim" x2="0%" y2="100%">
+          <stop stop-color="white" stop-opacity=".92"/><stop offset=".55" stop-color="white" stop-opacity=".34"/>
+          <stop offset="1" stop-color="white" stop-opacity=".12"/>
+        </linearGradient>
+        <filter id="heroBlur" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="22"/></filter>
+        <filter id="heroBadge" x="-40%" y="-80%" width="180%" height="300%"><feDropShadow dy="3" stdDeviation="4" flood-color="#081638" flood-opacity=".21"/></filter>
+      </defs>`;
+      HERO_SPONSORS.forEach((s,i) => {
+        svg += `<use class="halo" href="#shape${i}" fill="${s.color}" opacity=".44" filter="url(#heroBlur)" pointer-events="none"/>`;
+      });
+      // Horizontal slices share a single path per sponsor. Paint each altitude
+      // across the entire puzzle before the next, including during a lift.
+      for (let z = 0; z <= heroDepth + heroLift; z += 2) {
+        HERO_SPONSORS.forEach((s,i) => {
+          svg += `<g data-idx="${i}" data-z="${z}">
+            <use href="#shape${i}" fill="url(#wall${i})" stroke="url(#wall${i})" stroke-width="1.6"/>
+          </g>`;
+        });
+      }
+      HERO_SPONSORS.forEach((s,i) => {
+        const width = [142,98,116,122][i];
+        const [x,y] = projectHero(...s.anchor);
+        svg += `<g class="brand" transform="translate(${x} ${y})">
+          <rect x="${-width/2}" y="-17" width="${width}" height="34" rx="17" fill="white" fill-opacity=".96"
+            stroke="${s.color}" stroke-opacity=".2" stroke-width="2" filter="url(#heroBadge)"/>
+          <g transform="translate(${20-width/2} 0)" color="${i===3?'#ba8100':s.color}" fill="currentColor">${heroMarks[i]}</g>
+          <text x="13" y="5.5" fill="#101a31" font-size="16" font-weight="700" text-anchor="middle">${s.short}</text>
+        </g>`;
+      });
+      tetrisSvg.innerHTML = svg;
+      tetrisSvg.querySelectorAll('[data-z]').forEach(g => heroParts[g.dataset.idx].walls.push(g));
+      heroParts.forEach((p,i) => {
+        p.halo = tetrisSvg.querySelectorAll('.halo')[i];
+        p.brand = tetrisSvg.querySelectorAll('.brand')[i];
+        p.cap = document.createElementNS(tetrisSvg.namespaceURI,'g');
+        p.cap.innerHTML = `<use href="#shape${i}" fill="url(#cap${i})" stroke="url(#heroRim)" stroke-width="2.6"/>
+          <use href="#shape${i}" fill="none" stroke="white" stroke-opacity=".24" stroke-width="1" transform="translate(0 2)"/>`;
+      });
+    }
+
+    let heroSpread = 1, heroFrame;
+    function paintHero() {
+      heroParts.forEach((p,i) => {
+        const s = HERO_SPONSORS[i];
+        const dx = s.explode[0]*heroSpread, dy = s.explode[1]*heroSpread;
+        const height = heroDepth + p.lift;
+        const top = Math.ceil(height/2);
+        p.walls.forEach((g,k) => {
+          g.style.display = k > top ? 'none' : '';
+          g.setAttribute('transform', `translate(${dx} ${dy-Math.min(height,2*k)})`);
+        });
+        if (p.cap.parentNode !== p.walls[top]) p.walls[top].append(p.cap);
+        p.halo.setAttribute('transform', `translate(${dx} ${dy+10})`);
+        const [x,y] = projectHero(...s.anchor);
+        p.brand.setAttribute('transform', `translate(${x+dx} ${y+dy-height})`);
+      });
+    }
+    function animateHero() {
+      cancelAnimationFrame(heroFrame);
+      const start = performance.now(), from = heroSpread, target = Number(isExploded);
+      const lifts = heroParts.map(p => p.lift);
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : from===target ? 270 : 740;
+      function tick(now) {
+        const t = Math.min(1, Math.max(0,(now-start)/duration));
+        const ease = 1-(1-t)**3;
+        heroSpread = from+(target-from)*ease;
+        heroParts.forEach((p,i) => {
+          const lift = !isExploded && i===heroSeqIdx ? heroLift : 0;
+          p.lift = lifts[i]+(lift-lifts[i])*ease;
+        });
+        paintHero();
+        if (t<1) heroFrame = requestAnimationFrame(tick);
+      }
+      heroFrame = requestAnimationFrame(tick);
+    }
     buildTetrisPuzzle();
-    const tetrisPieces = [...tetrisSvg.querySelectorAll('.tetris-piece')];
+    paintHero();
 
     function selectHeroPiece(idx) {
       heroSeqIdx = idx;
       const s = HERO_SPONSORS[idx];
-      tetrisPieces.forEach((p, i) => p.classList.toggle('is-active', i === idx));
+      heroParts.forEach((p, i) => p.brand.classList.toggle('is-active', i === idx));
+      animateHero();
       document.getElementById('heroActiveDot').style.background = s.color;
       document.getElementById('heroActiveName').textContent = s.name;
       document.getElementById('heroActiveRole').textContent = s.role;
@@ -1331,7 +1335,7 @@
 
     function setExplodedState(exploded) {
       isExploded = exploded;
-      tetrisPieces.forEach((p) => p.classList.toggle('is-exploded', exploded));
+      animateHero();
       document.getElementById('toggleExplodeBtn').textContent = exploded ? 'Snap Together' : 'Explode 3D';
     }
 
@@ -1347,12 +1351,14 @@
       setupScreen.classList.remove('hidden');
     };
 
-    tetrisPieces.forEach((el) => {
-      const idx = Number(el.dataset.idx);
-      el.addEventListener('mouseenter', () => { heroHoverLock = true; selectHeroPiece(idx); });
-      el.addEventListener('mouseleave', () => { heroHoverLock = false; });
-      el.addEventListener('click', () => { heroHoverLock = true; selectHeroPiece(idx); });
-    });
+    function pointHero(event) {
+      const piece = event.target.closest('[data-idx]');
+      heroHoverLock = !!piece && event.pointerType !== 'touch';
+      if (piece && Number(piece.dataset.idx) !== heroSeqIdx) selectHeroPiece(Number(piece.dataset.idx));
+    }
+    tetrisSvg.addEventListener('pointermove', pointHero);
+    tetrisSvg.addEventListener('click', pointHero);
+    tetrisSvg.addEventListener('pointerleave', () => { heroHoverLock = false; });
 
     setInterval(() => {
       if (heroHoverLock || isExploded || document.getElementById('heroScreen').classList.contains('hidden')) return;
