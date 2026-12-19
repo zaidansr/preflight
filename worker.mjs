@@ -311,7 +311,8 @@ async function runUser(browser, ws, userId) {
     if (res.status() >= 400) {
       try {
         const p = new URL(res.url()).pathname;
-        // 409 Conflict on race-checkout is the expected healthy response when stock lock works
+        // Ignore harmless missing favicons and healthy 409 Sold Out lock responses
+        if (p === '/favicon.ico') return;
         if (p === '/api/demo-race-checkout' && res.status() === 409) return;
         recordBug(`HTTP ${res.status()} ${res.request().method()} ${p}`);
       } catch {
