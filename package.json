@@ -1,0 +1,19 @@
+{
+  "name": "2026-12-17-explain-daytona-and-docker-i-caecdc77",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.mjs",
+    "worker": "node worker.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@daytona/sdk": "^2.16.0",
+    "playwright": "^1.66.1",
+    "ws": "^8.23.3"
+  }
+}

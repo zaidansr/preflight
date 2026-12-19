@@ -1,0 +1,1378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Preflight — Autonomous UI Testing &amp; Self-Healing</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme:dark; --edge:rgba(255,255,255,.08); --mint:#72f4cc; }
+    body { background:#05070c; color:#e9edf5; font-family:Inter,system-ui,sans-serif; }
+    body .font-mono, .panel input, #setupLog { font-family:"JetBrains Mono",monospace; }
+    body button { transition:background .16s,border-color .16s,transform .16s,color .16s; }
+    body button:enabled:active { transform:scale(.96); }
+    body button:focus-visible { outline:2px solid var(--mint); outline-offset:2px; }
+    #setupScreen {
+      padding:20px 14px;
+      background:radial-gradient(ellipse at 42% 30%,#10373285,transparent 49%),
+                 radial-gradient(ellipse at 68% 67%,#19214666,transparent 46%),#05070c;
+    }
+    #setupScreen::before {
+      content:""; position:fixed; inset:0; pointer-events:none;
+      background:radial-gradient(#ffffff20 .8px,transparent 1px) center/21px 21px;
+      mask-image:radial-gradient(ellipse,#000 10%,transparent 74%);
+    }
+    .panel {
+      position:relative; margin:auto; width:min(100%,560px); padding:26px; font-size:12px;
+      background:linear-gradient(145deg,#151c21e8,#0e1119f5 57%);
+      border:1px solid #ffffff1c; border-radius:20px; backdrop-filter:blur(24px);
+      box-shadow:inset 0 1px #ffffff0d,0 32px 90px #0009,0 0 80px #54ffde08;
+      animation:enter .32s ease-out;
+    }
+    @keyframes enter { from { opacity:0; transform:translateY(8px); } }
+    .line,.brand h1,.actions label { display:flex; align-items:center; gap:8px; }
+    .brand { margin-bottom:26px; }
+    .brand h1 { font-size:22px; font-weight:700; letter-spacing:-1px; color:white; }
+    .brand svg { color:var(--mint); filter:drop-shadow(0 0 10px #72f4cc30); }
+    .line label,.brand h1 { margin-right:auto; }
+    .panel label { font-weight:550; color:#d6dce6; }
+    .panel button,body header.flex button {
+      border:1px solid var(--edge); border-radius:8px; background:#ffffff08;
+      height:34px; padding:0 12px; color:#cbd1dc; font-weight:550; white-space:nowrap;
+    }
+    .panel button:hover,body header button:enabled:hover { background:#ffffff10; border-color:#ffffff30; color:white; }
+    #enterPresFromSetup { background:none; border:none; color:#aab5c3; padding:0; }
+    #enterPresFromSetup:hover { color:var(--mint); }
+    .presets { margin-bottom:9px; gap:6px; flex-wrap:wrap; }
+    .presets button { height:25px; padding:0 10px; font-size:11px; border-radius:20px; }
+    .panel input:not([type=checkbox]),.panel select {
+      min-width:0; width:100%; height:36px; border-radius:8px; padding:0 11px;
+      background:#05080eaa; color:#eef2f9; border:1px solid #ffffff17; font-size:12px;
+      transition:border-color .2s,box-shadow .2s;
+    }
+    .panel input::placeholder { color:#818a9c; }
+    .panel input:not([type=checkbox]):focus,.panel select:focus {
+      outline:none; border-color:#72f4cc88; box-shadow:0 0 0 3px #72f4cc11;
+    }
+    .panel .target input:not([type=checkbox]) { height:42px; font-size:13px; }
+    .panel #repoPort { flex:0 0 76px; }
+    .runtime { margin-top:8px; }
+    .panel select { flex:0 0 148px; }
+    .keys,.actions { border-top:1px solid var(--edge); padding-top:20px; margin-top:20px; }
+    .keys { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    .keys label input { display:block; margin-top:6px; font-weight:400; }
+    .channel { grid-column:1/-1; }
+    #setupLog { color:#ffd692; overflow-wrap:anywhere; margin-top:14px; font-size:11px; }
+    .actions label { cursor:pointer; color:#bbc4d0; }
+    #autoLoopCheck { accent-color:var(--mint); width:15px; height:15px; }
+    .actions button { height:39px; }
+    #launchTestBtn {
+      min-width:114px; background:var(--mint); color:#05201b; font-size:14px; font-weight:750;
+      box-shadow:inset 0 1px #fff6,0 3px 22px #72f4cc20;
+    }
+    #launchTestBtn:hover { background:#a0ffe1; }
+    #launchTestBtn:disabled { opacity:.65; cursor:wait; }
+
+    body header,#issuesDock { background:#0b0e15; border-color:var(--edge); }
+    body header.flex { height:44px; display:grid; grid-template-columns:1fr auto 1fr; }
+    header>div:last-child { justify-self:end; }
+    #headerTarget,#roundPill,#issuesDock span:has(>#statUsers),[data-dot]~span:last-child { display:none; }
+    #liveDot { width:7px; height:7px; }
+    body header.flex button { font-size:11px; height:28px; padding:0 10px; border-radius:7px; }
+    #pauseBtn.bg-amber-400 { color:#ffd580; background:#ffb72a1a; }
+    #stopRunBtn { color:#ff859a; background:#ff355515; border-color:#ff355529; }
+    #viewDiffBtn { color:var(--mint); }
+    #fullscreenBtn { font-size:17px; line-height:1; background:none; border:none; }
+    body .phases { font-size:11px; background:#05070c; padding:3px; gap:2px; border:1px solid var(--edge); border-radius:10px; }
+    .phases>div { height:24px; border-radius:7px; color:#929bad; }
+    .phases>div>span:first-child { display:none; }
+    #stepTesting { --tone:117,194,255; }
+    #stepFixing { --tone:255,192,86; }
+    #stepDone { --tone:114,244,204; }
+    .phases>div.ring-1 {
+      color:rgb(var(--tone)); background:radial-gradient(ellipse at bottom,rgba(var(--tone),.22),rgba(var(--tone),.08));
+      box-shadow:inset 0 0 0 1px rgba(var(--tone),.22),0 0 20px rgba(var(--tone),.12);
+    }
+    #phaseTimer { width:3ch; text-align:right; }
+    body main.flex { padding:6px; }
+    #grid { gap:6px; }
+    #grid>div { background:#0e1119; border-color:var(--edge); }
+    #grid>div>div:first-child,[data-action] { display:none !important; }
+    #grid>div>div:nth-child(2) { background:#06080d; }
+    #grid [data-placeholder] { color:#657083; font-size:11px; }
+    #grid [data-action] { height:20px; line-height:15px; color:#9da8bb; }
+    #grid [data-wf] { background:#ffffff08; border:1px solid var(--edge); color:#a5aec0; border-radius:20px; padding:0 7px; font-size:9px; max-width:48%; }
+    #grid .tile-active [data-wf] { color:#a5d7ff; background:#56adff10; }
+    #grid .tile-active { border-color:#99caff38; }
+    .tile-pass { --state:46,227,162; }
+    .tile-fail { --state:255,56,91; }
+    .tile-sync { --state:255,184,57; }
+    #grid>div:is(.tile-pass,.tile-fail,.tile-sync) {
+      z-index:1; border-color:rgb(var(--state)); box-shadow:0 0 0 1px rgb(var(--state)),0 0 12px rgba(var(--state),.32);
+      animation:glow .58s ease-in-out infinite alternate;
+    }
+    @keyframes glow { to { box-shadow:0 0 0 1px rgb(var(--state)),0 0 24px rgba(var(--state),.58); } }
+    [data-overlay-pill] { transform:scale(.87); transition:transform .24s cubic-bezier(.2,1.6,.4,1); }
+    :is(.tile-pass,.tile-fail,.tile-sync) [data-overlay-pill] { transform:scale(1); }
+    #issuesDock { height:52px; }
+    #issuesDock>div:first-child>span:first-child { text-transform:none; letter-spacing:0; }
+    #issuesDock>div:first-child,#issuesDock>div:nth-child(3) { border-color:var(--edge); padding-inline:10px; }
+    #issuesRow button { border-radius:7px; box-shadow:inset 0 1px #ffffff24,0 2px 8px #0004; }
+    #issuePopover,#diffModal>div { background:#11151eee; backdrop-filter:blur(22px); box-shadow:0 15px 45px #0009; }
+    #issuePopover { max-width:calc(100vw - 24px); animation:popoverExpand .28s cubic-bezier(.2,1.55,.35,1); }
+    #popError { max-height:45vh; overflow:auto; }
+    #issuePopover:has(.text-emerald-400) #popError { background:#ffffff05; border-color:var(--edge); color:#ccd5df; }
+    @media(max-width:880px) {
+      body header.flex { grid-template-columns:auto 1fr; height:78px; gap:2px; padding:4px 8px; }
+      .phases { grid-row:2; grid-column:1/-1; justify-self:center; }
+      body header.flex button { padding:0 6px; }
+    }
+    @media(max-width:480px) {
+      .panel { padding:16px; }
+      .presets label { width:100%; }
+      .panel select { flex-basis:128px; }
+      .panel .actions button { padding:0 8px; min-width:0; }
+      #launchTestBtn { min-width:70px; }
+      #grid>div>div:first-child { padding:0 4px; }
+      #grid [data-wf] { max-width:35%; padding:0 3px; }
+      #issuesDock { padding:0 4px; gap:6px; }
+    }
+    @media(prefers-reduced-motion:reduce) {
+      body * { animation-duration:1ms !important; animation-iteration-count:1 !important; transition-duration:1ms !important; }
+    }
+    /* Issue badge pop-in animation when flying bug lands in the bottom bar */
+    @keyframes badgePop {
+      0% { transform: scale(0.2); opacity: 0; }
+      65% { transform: scale(1.22); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .issue-badge-pop {
+      animation: badgePop 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Expanding bug detail popover animation */
+    @keyframes popoverExpand {
+      0% { opacity: 0; transform: translateY(10px) scale(0.92); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .popover-expand {
+      animation: popoverExpand 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      transform-origin: bottom center;
+    }
+
+    /* Bottom bar pulse on bug arrival */
+    @keyframes dockHit {
+      0% { box-shadow: inset 0 1px 0 #ef4444, 0 -4px 20px rgba(239, 68, 68, 0.35); }
+      100% { box-shadow: inset 0 1px 0 #1e293b, 0 0 0 transparent; }
+    }
+    .dock-pulse { animation: dockHit 480ms ease-out; }
+
+    .scrollbar-thin::-webkit-scrollbar { width: 5px; height: 5px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+
+    /* ==================== AWARD-WINNING WHITE 3D INTERLOCKING HERO ==================== */
+    #heroScreen {
+      background:
+        radial-gradient(circle at 76% 46%, rgba(37, 99, 235, 0.07), transparent 44%),
+        radial-gradient(circle at 65% 68%, rgba(234, 179, 8, 0.08), transparent 42%),
+        radial-gradient(circle at 20% 25%, rgba(16, 185, 129, 0.05), transparent 40%),
+        #ffffff;
+      color: #0f172a;
+      overflow: hidden;
+    }
+    #heroScreen::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse 75% 75% at 55% 50%, #000 30%, transparent 85%);
+    }
+
+    /* 3D Isometric Tetris Puzzle Stage — HUGE & CENTERED */
+    .iso-stage {
+      width: min(92vw, 620px);
+      height: 430px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    #tetrisSvg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+    .tetris-piece {
+      cursor: pointer;
+      transition: transform 680ms cubic-bezier(.22, 1.28, .36, 1), filter 320ms ease;
+      filter: drop-shadow(0 0 22px var(--glow)) drop-shadow(0 18px 28px var(--glow-soft));
+    }
+    .tetris-piece.is-exploded {
+      transform: translate(var(--ex), var(--ey));
+    }
+    .tetris-piece:not(.is-exploded).is-active,
+    .tetris-piece:not(.is-exploded):hover {
+      transform: translate(0px, -24px);
+      filter: drop-shadow(0 0 38px var(--glow)) drop-shadow(0 30px 44px var(--glow));
+    }
+
+    /* Scroll cue bounce */
+    @keyframes scrollFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(6px); }
+    }
+    .scroll-cue { animation: scrollFloat 1.8s ease-in-out infinite; }
+
+    @media (max-width: 768px) {
+      .iso-stage { height: 320px; }
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden select-none">
+
+  <!-- ==================== AWARD-WINNING WHITE 3D HERO SECTION ==================== -->
+  <div id="heroScreen" class="fixed inset-0 z-50 overflow-y-auto scroll-smooth">
+    <!-- Minimal Sticky Top Nav -->
+    <div class="sticky top-0 z-20 w-full bg-white/80 backdrop-blur-md border-b border-slate-100">
+      <div class="max-w-6xl mx-auto px-6 sm:px-10 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-slate-950 text-white flex items-center justify-center shadow-sm">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/>
+            </svg>
+          </div>
+          <span class="font-extrabold tracking-tight text-slate-950 text-lg">Preflight</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="toggleExplodeBtn" class="text-xs font-medium text-slate-600 hover:text-slate-950 border border-slate-200 hover:border-slate-300 bg-white px-3.5 py-1.5 rounded-full transition">
+            Explode 3D
+          </button>
+          <button id="heroSetupBtnTop" class="text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 px-4 py-1.5 rounded-full transition">
+            Try Preflight →
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FOLD 1: HUGE CENTERED 3D SPONSOR SQUARE -->
+    <section class="relative z-10 min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-6 py-6 text-center">
+      <h1 class="text-4xl sm:text-6xl font-extrabold tracking-[-0.04em] text-slate-950 leading-[1.04] max-w-3xl">
+        Preflight
+      </h1>
+      <p class="mt-2 text-sm sm:text-base text-slate-500 max-w-lg">
+        Nine live users. Synchronized race attacks. Self-healing code.
+      </p>
+
+      <!-- HUGE CENTERED 3D INTERLOCKING TETRIS PUZZLE SQUARE -->
+      <div class="iso-stage my-1" id="isoStage">
+        <svg id="tetrisSvg" viewBox="-310 -150 620 420" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+
+      <!-- Compact Active Sponsor Readout -->
+      <div id="heroActiveCard" class="w-full max-w-lg bg-white/90 border border-slate-200 rounded-2xl px-5 py-3.5 shadow-sm text-left">
+        <div class="flex items-center justify-between mb-1">
+          <div class="flex items-center gap-2">
+            <span id="heroActiveDot" class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+            <span id="heroActiveName" class="text-sm font-bold text-slate-950">Qwen Cloud</span>
+          </div>
+          <span id="heroActiveRole" class="text-[10px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">AI Code Brain</span>
+        </div>
+        <p id="heroActiveDesc" class="text-xs text-slate-600 leading-relaxed">
+          Qwen2.5-Coder inspects captured UI crashes and race conditions across your repo to generate surgical code patches.
+        </p>
+      </div>
+
+      <!-- Scroll Down Prompt -->
+      <a href="#tryPreflightSection" class="mt-6 inline-flex flex-col items-center gap-1 text-xs font-medium text-slate-400 hover:text-slate-800 transition">
+        <span>Scroll to try Preflight</span>
+        <span class="scroll-cue text-base leading-none">↓</span>
+      </a>
+    </section>
+
+    <!-- FOLD 2: SCROLL-DOWN "TRY PREFLIGHT" SECTION -->
+    <section id="tryPreflightSection" class="relative z-10 border-t border-slate-100 bg-slate-50/70 py-24 px-6 flex flex-col items-center text-center">
+      <div class="max-w-xl mx-auto space-y-5">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 text-[11px] font-mono text-slate-600 shadow-sm">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span>READY FOR TAKEOFF</span>
+        </div>
+        <h2 class="text-4xl sm:text-5xl font-extrabold tracking-[-0.035em] text-slate-950">
+          Try Preflight
+        </h2>
+        <p class="text-sm sm:text-base text-slate-500">
+          Paste any GitHub repository or launch the live 9-screen BuggyShop simulation right now.
+        </p>
+        <div class="pt-3 flex flex-wrap items-center justify-center gap-3">
+          <button id="heroInstantDemoBtn" class="bg-slate-950 hover:bg-slate-800 text-white font-bold px-8 py-3.5 rounded-2xl text-sm shadow-xl shadow-slate-950/15 transition">
+            Try Preflight Live ⚡
+          </button>
+          <button id="heroSetupBtn" class="bg-white hover:bg-slate-100 border border-slate-200 hover:border-slate-300 text-slate-900 font-semibold px-6 py-3.5 rounded-2xl text-sm transition">
+            Configure Repo &amp; Keys →
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="setupScreen" class="hidden fixed inset-0 z-40 flex overflow-y-auto">
+    <section class="panel">
+      <div class="line brand">
+        <h1><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/>
+        </svg>Preflight</h1>
+        <button id="enterPresFromSetup">Live view ↗</button>
+      </div>
+      <div class="line presets">
+        <label for="repoOrUrl">URL or GitHub repo</label>
+        <button id="presetDemoLocal">Local Demo</button>
+        <button id="presetDemoGithub">GitHub Demo</button>
+      </div>
+      <div class="line target">
+        <input id="repoOrUrl" type="text" value="http://localhost:3000/demo-app" placeholder="https://…" />
+        <input id="repoPort" type="number" value="3000" title="App port" aria-label="App port" />
+      </div>
+      <div class="line runtime">
+        <input id="repoCmd" type="text" placeholder="Start command (optional)" aria-label="Start command" />
+        <select id="modeSelect" aria-label="Browser mode">
+          <option value="local">9 local browsers</option>
+          <option value="daytona">Daytona fleet</option>
+        </select>
+      </div>
+      <div class="keys">
+        <label>Daytona<input id="daytonaKey" type="password" placeholder="API key" /></label>
+        <label>LLM<input id="llmKey" type="password" placeholder="Gemini / OpenAI key" /></label>
+        <label>Nosana<input id="nosanaUrl" type="text" placeholder="GPU endpoint" /></label>
+        <label>Alook<input id="alookAccessCode" type="password" placeholder="Access code" /></label>
+        <div class="line channel">
+          <input id="alookTarget" type="text" placeholder="Alook channel" aria-label="Alook channel" />
+          <button id="findAlookBtn">Find</button>
+          <button id="testAlookBtn">Ping</button>
+        </div>
+      </div>
+      <div id="setupLog" class="hidden" role="status"></div>
+      <div class="line actions">
+        <label><input id="autoLoopCheck" type="checkbox" checked />Auto loop</label>
+        <button id="saveKeysBtn">Save Keys</button>
+        <button id="launchTestBtn">Test</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== PRESENTATION TOP STATUS BAR ==================== -->
+  <header class="h-12 border-b border-slate-800/90 bg-slate-950/90 px-4 flex items-center justify-between gap-3 shrink-0">
+    <!-- Left: Brand + Target -->
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span id="liveDot" class="w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0"></span>
+      <span class="font-bold text-white tracking-tight text-sm">Preflight</span>
+      <span id="headerTarget" class="text-[11px] font-mono text-slate-400 truncate max-w-[260px] hidden sm:inline"></span>
+    </div>
+
+    <!-- Center: Phase Stepper (Testing -> Fixing -> Done) -->
+    <div class="phases flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 rounded-full px-2 py-1 text-xs">
+      <div id="stepTesting" class="px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 text-slate-500 transition-all">
+        <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+        <span>Testing</span>
+        <span id="phaseTimer" class="font-mono text-[10px] opacity-80 hidden"></span>
+      </div>
+      <span class="text-slate-700">·</span>
+      <div id="stepFixing" class="px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 text-slate-500 transition-all">
+        <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+        <span>Fixing</span>
+      </div>
+      <span class="text-slate-700">·</span>
+      <div id="stepDone" class="px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 text-slate-500 transition-all">
+        <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+        <span>Done</span>
+      </div>
+    </div>
+
+    <!-- Right: Pause / Diff / Setup / Fullscreen -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <span id="roundPill" class="hidden md:inline text-[11px] font-mono text-slate-400 px-2">Round 1</span>
+      <button id="pauseBtn" disabled class="bg-slate-800 hover:bg-slate-700 disabled:opacity-35 border border-slate-700 text-slate-100 font-semibold px-3 py-1 rounded-lg text-xs transition">
+        Pause
+      </button>
+      <button id="viewDiffBtn" class="hidden bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold px-2.5 py-1 rounded-lg text-xs transition">
+        Diff
+      </button>
+      <button id="stopRunBtn" disabled class="bg-rose-600/80 hover:bg-rose-500 disabled:opacity-35 text-white font-semibold px-2.5 py-1 rounded-lg text-xs transition">
+        Stop
+      </button>
+      <button id="fullscreenBtn" title="Toggle Fullscreen Presentation Mode" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-lg text-xs">
+        ⛶
+      </button>
+      <button id="openSetupBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold px-2.5 py-1 rounded-lg text-xs">
+        Setup
+      </button>
+      <button id="openHeroBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold px-2.5 py-1 rounded-lg text-xs">
+        Stack
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== FULL-BLEED 3x3 LIVE SCREENS ==================== -->
+  <main class="flex-1 p-2.5 overflow-hidden flex flex-col relative min-h-0">
+    <div id="grid" class="grid grid-cols-3 grid-rows-3 gap-2 flex-1 min-h-0"></div>
+
+    <!-- Subtle Paused Banner -->
+    <div id="pausedBanner" class="hidden pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-amber-400 text-slate-950 font-bold text-xs shadow-xl tracking-wide">
+      Paused
+    </div>
+
+    <!-- Subtle Fixing Overlay Toast -->
+    <div id="fixingToast" class="hidden pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-slate-900/95 border border-emerald-500/50 text-emerald-300 font-mono text-xs shadow-2xl flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+      <span id="fixingToastText">Fixing…</span>
+    </div>
+  </main>
+
+  <!-- ==================== SLIM BOTTOM ISSUES BAR ==================== -->
+  <footer id="issuesDock" class="h-14 border-t border-slate-800 bg-slate-950/95 px-4 flex items-center gap-3 shrink-0 relative">
+    <div class="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-800">
+      <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Issues</span>
+      <span id="issueCountBadge" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">0</span>
+    </div>
+
+    <!-- Row of small red "!" boxes (clickable to expand!) -->
+    <div id="issuesRow" class="flex-1 flex items-center gap-2 overflow-x-auto scrollbar-thin py-1">
+      <span id="noIssuesHint" class="text-xs text-slate-500">All clear</span>
+    </div>
+
+    <!-- Right mini stats -->
+    <div class="flex items-center gap-3 text-[11px] font-mono text-slate-400 shrink-0 pl-2 border-l border-slate-800">
+      <span>Passed <strong id="statPassed" class="text-emerald-400">0</strong></span>
+      <span>Active: <strong id="statUsers" class="text-white">0</strong></span>
+    </div>
+
+    <!-- Expanded Bug Popover (anchored above the clicked red ! box) -->
+    <div id="issuePopover" class="hidden fixed z-50 w-80 bg-slate-900 border border-rose-500/50 rounded-xl shadow-2xl p-3.5 popover-expand">
+      <div class="flex items-start justify-between gap-2 mb-1.5">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="popIcon" class="w-6 h-6 rounded-md bg-rose-500 text-white font-black text-xs flex items-center justify-center shrink-0">!</span>
+          <div class="min-w-0">
+            <div id="popTitle" class="text-xs font-bold text-white truncate"></div>
+            <div id="popMeta" class="text-[10px] text-slate-400 truncate"></div>
+          </div>
+        </div>
+        <button id="closePopoverBtn" aria-label="Close issue" class="text-slate-400 hover:text-white text-xs px-1">✕</button>
+      </div>
+      <div id="popError" class="text-xs font-mono text-rose-200 bg-rose-950/50 border border-rose-500/30 rounded-lg p-2 break-words"></div>
+      <div class="mt-2 flex items-center justify-between text-[10px]">
+        <span id="popStatus" class="font-semibold text-rose-400">● Open Issue</span>
+        <span id="popTime" class="font-mono text-slate-500"></span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== PATCH DIFF MODAL ==================== -->
+  <div id="diffModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm text-emerald-300">Patch diff</div>
+          <div id="diffSummary" class="text-xs text-slate-400 mt-0.5"></div>
+        </div>
+        <button id="closeDiffBtn" aria-label="Close diff" class="text-slate-400 hover:text-white text-sm px-2 py-1">✕</button>
+      </div>
+      <pre id="diffCode" class="p-4 text-xs font-mono overflow-auto scrollbar-thin text-slate-200 bg-slate-950 flex-1 whitespace-pre-wrap"></pre>
+    </div>
+  </div>
+
+  <script>
+    const PERSONAS = [
+      { id: 0, name: 'Mobile Shopper', tag: 'Mobile' },
+      { id: 1, name: 'Chaos Clicker', tag: 'Desktop' },
+      { id: 2, name: 'Form Fuzzer', tag: 'Desktop' },
+      { id: 3, name: 'Slow 3G User', tag: 'Mobile 3G' },
+      { id: 4, name: 'Checkout Tester', tag: 'Desktop' },
+      { id: 5, name: 'Coupon Hunter', tag: 'Desktop' },
+      { id: 6, name: 'Search Spammer', tag: 'Desktop' },
+      { id: 7, name: 'Mobile Reviewer', tag: 'Mobile' },
+      { id: 8, name: 'Nav Explorer', tag: 'Desktop' },
+    ];
+
+    // DOM refs
+    const setupScreen = document.getElementById('setupScreen');
+    const setupLog = document.getElementById('setupLog');
+    const gridEl = document.getElementById('grid');
+    const issuesDock = document.getElementById('issuesDock');
+    const issuesRow = document.getElementById('issuesRow');
+    const issueCountBadge = document.getElementById('issueCountBadge');
+    const issuePopover = document.getElementById('issuePopover');
+    const statUsers = document.getElementById('statUsers');
+    const statPassed = document.getElementById('statPassed');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const stopRunBtn = document.getElementById('stopRunBtn');
+    const viewDiffBtn = document.getElementById('viewDiffBtn');
+    const pausedBanner = document.getElementById('pausedBanner');
+    const fixingToast = document.getElementById('fixingToast');
+    const fixingToastText = document.getElementById('fixingToastText');
+    const phaseTimerEl = document.getElementById('phaseTimer');
+    const roundPill = document.getElementById('roundPill');
+    const liveDot = document.getElementById('liveDot');
+
+    // Persisted inputs (both browser localStorage AND server .env!)
+    const PERSIST_IDS = ['repoOrUrl', 'repoPort', 'repoCmd', 'modeSelect', 'daytonaKey', 'llmKey', 'nosanaUrl', 'alookAccessCode', 'alookTarget'];
+    PERSIST_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      const saved = localStorage.getItem('swarmqa_' + id);
+      if (saved !== null) el.value = saved;
+      el.addEventListener('input', () => localStorage.setItem('swarmqa_' + id, el.value));
+    });
+
+    async function saveKeysToServer(silent = false) {
+      const res = await fetch('/api/config/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          daytonaKey: document.getElementById('daytonaKey').value.trim(),
+          llmKey: document.getElementById('llmKey').value.trim(),
+          nosanaUrl: document.getElementById('nosanaUrl').value.trim(),
+          alookAccessCode: document.getElementById('alookAccessCode').value.trim(),
+          alookTarget: document.getElementById('alookTarget').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!silent) {
+        setupLog.classList.remove('hidden');
+        setupLog.textContent = res.ok
+          ? `Saved to .env ✓ (${[data.hasDaytonaKey && 'Daytona', data.hasLlmKey && 'LLM', data.hasAlookCode && 'Alook'].filter(Boolean).join(' · ') || 'settings updated'})`
+          : `Save error: ${data.error}`;
+      }
+      return data;
+    }
+
+    // Load saved .env status from server on page load
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((cfg) => {
+        if (cfg.hasDaytonaKey && !document.getElementById('daytonaKey').value) {
+          document.getElementById('daytonaKey').placeholder = 'Saved ✓';
+        }
+        if (cfg.hasLlmKey && !document.getElementById('llmKey').value) {
+          document.getElementById('llmKey').placeholder = 'Saved ✓';
+        }
+        if (cfg.hasAlookCode && !document.getElementById('alookAccessCode').value) {
+          document.getElementById('alookAccessCode').placeholder = 'Saved ✓';
+        }
+        if (cfg.nosanaUrl && !document.getElementById('nosanaUrl').value) {
+          document.getElementById('nosanaUrl').value = cfg.nosanaUrl;
+        }
+        if (cfg.alookTarget && !document.getElementById('alookTarget').value) {
+          document.getElementById('alookTarget').value = cfg.alookTarget;
+        }
+      })
+      .catch(() => {});
+
+    document.getElementById('saveKeysBtn').onclick = () => saveKeysToServer(false);
+
+    // State
+    let activeTargetUrl = '';
+    let activePreviewToken = '';
+    let currentPhase = 'idle'; // 'idle' | 'testing' | 'fixing' | 'done'
+    let currentRound = 1;
+    let isPaused = false;
+    let totalPassed = 0;
+    let capturedIssues = [];
+    let selectedIssueId = null;
+    let lastDiff = { summary: '', diff: '' };
+    const activeUserSet = new Set();
+
+    // Autonomous loop timer (15s Testing -> Fixing -> 12s Verify -> Done)
+    let phaseSecondsLeft = 0;
+    let loopTickInterval = null;
+
+    // Build 9 clean presentation tiles
+    const tiles = PERSONAS.map((p) => {
+      const card = document.createElement('div');
+      card.className = 'bg-slate-900/90 border border-slate-800/90 rounded-lg flex flex-col overflow-hidden min-h-0 transition-all duration-200 relative';
+      card.innerHTML = `
+        <div class="px-2 py-1 bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-between text-[11px] shrink-0 gap-1">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-600 shrink-0" data-dot></span>
+            <span class="font-semibold text-slate-200 truncate">${p.name}</span>
+            <span class="text-[9px] px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">${p.tag}</span>
+          </div>
+          <span class="text-[10px] font-mono text-sky-300/90 truncate max-w-[130px]" data-wf>IDLE</span>
+        </div>
+        <div class="flex-1 bg-black relative flex items-center justify-center overflow-hidden min-h-0">
+          <img data-img class="w-full h-full object-contain hidden" alt="${p.name}" />
+          <div data-placeholder class="text-slate-600 text-xs">Waiting</div>
+          <div data-overlay class="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200">
+            <div data-overlay-pill class="px-3 py-1 rounded-full font-bold text-xs tracking-wide shadow-lg"></div>
+          </div>
+        </div>
+        <div class="px-2 py-0.5 bg-slate-950/90 border-t border-slate-800/80 text-[10px] font-mono text-slate-400 truncate shrink-0" data-action>
+          Ready
+        </div>
+      `;
+      gridEl.appendChild(card);
+      return {
+        card,
+        dot: card.querySelector('[data-dot]'),
+        wf: card.querySelector('[data-wf]'),
+        img: card.querySelector('[data-img]'),
+        placeholder: card.querySelector('[data-placeholder]'),
+        overlay: card.querySelector('[data-overlay]'),
+        overlayPill: card.querySelector('[data-overlay-pill]'),
+        action: card.querySelector('[data-action]'),
+        flashTimer: null,
+      };
+    });
+
+    function setPhase(phase) {
+      currentPhase = phase;
+      const steps = {
+        testing: document.getElementById('stepTesting'),
+        fixing: document.getElementById('stepFixing'),
+        done: document.getElementById('stepDone'),
+      };
+
+      Object.entries(steps).forEach(([key, el]) => {
+        el.className = 'px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 transition-all text-slate-500';
+      });
+
+      if (phase === 'testing') {
+        steps.testing.className = 'px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 transition-all bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0';
+        fixingToast.classList.add('hidden');
+      } else if (phase === 'fixing') {
+        steps.fixing.className = 'px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 transition-all bg-amber-400/20 text-amber-300 ring-1 ring-amber-400/40';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0';
+        fixingToast.classList.remove('hidden');
+      } else if (phase === 'done') {
+        steps.done.className = 'px-3 py-0.5 rounded-full font-semibold flex items-center gap-1.5 transition-all bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40';
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+        fixingToast.classList.add('hidden');
+        phaseTimerEl.classList.add('hidden');
+      } else {
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0';
+        fixingToast.classList.add('hidden');
+        phaseTimerEl.classList.add('hidden');
+      }
+    }
+
+    function stopLoopTimer() {
+      clearInterval(loopTickInterval);
+      loopTickInterval = null;
+      phaseTimerEl.classList.add('hidden');
+    }
+
+    function startPhaseCountdown(seconds, onComplete) {
+      stopLoopTimer();
+      if (!document.getElementById('autoLoopCheck').checked) return;
+      phaseSecondsLeft = seconds;
+      phaseTimerEl.textContent = `${phaseSecondsLeft}s`;
+      phaseTimerEl.classList.remove('hidden');
+
+      loopTickInterval = setInterval(() => {
+        if (isPaused) return; // Pause freezes loop timer too!
+        phaseSecondsLeft--;
+        phaseTimerEl.textContent = `${Math.max(0, phaseSecondsLeft)}s`;
+        if (phaseSecondsLeft <= 0) {
+          stopLoopTimer();
+          onComplete();
+        }
+      }, 1000);
+    }
+
+    function resetRunUI(clearIssues = true) {
+      stopLoopTimer();
+      totalPassed = 0;
+      statPassed.textContent = '0';
+      activeUserSet.clear();
+      statUsers.textContent = '0';
+      isPaused = false;
+      pausedBanner.classList.add('hidden');
+      pauseBtn.textContent = 'Pause';
+
+      if (clearIssues) {
+        capturedIssues = [];
+        selectedIssueId = null;
+        issuePopover.classList.add('hidden');
+        issueCountBadge.textContent = '0';
+        issueCountBadge.className = 'text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300';
+        issuesRow.innerHTML = '<span id="noIssuesHint" class="text-xs text-slate-500">All clear</span>';
+      }
+
+      tiles.forEach((t) => {
+        clearTimeout(t.flashTimer);
+        t.card.classList.remove('tile-fail', 'tile-pass', 'tile-sync', 'tile-active');
+        t.dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-600 shrink-0';
+        t.wf.textContent = 'IDLE';
+        t.action.textContent = 'Ready';
+        t.overlay.style.opacity = '0';
+      });
+    }
+
+    function flashTile(tile, passed, workflowName, isRace = false) {
+      clearTimeout(tile.flashTimer);
+      tile.card.classList.remove('tile-fail', 'tile-pass', 'tile-sync');
+      tile.card.classList.add(passed ? 'tile-pass' : 'tile-fail');
+
+      tile.overlay.style.background = passed ? 'rgba(16, 185, 129, 0.20)' : 'rgba(239, 68, 68, 0.28)';
+      tile.overlayPill.className = passed
+        ? 'px-3 py-1 rounded-full font-bold text-xs tracking-wide shadow-lg bg-emerald-500 text-slate-950'
+        : 'px-3 py-1 rounded-full font-bold text-xs tracking-wide shadow-lg bg-rose-500 text-white';
+      tile.overlayPill.textContent = passed
+        ? (isRace ? '✓ Race prevented' : '✓ Passed')
+        : (isRace ? '⚡ Race condition' : '! Failed');
+      tile.overlay.style.opacity = '1';
+
+      tile.flashTimer = setTimeout(() => {
+        tile.card.classList.remove('tile-fail', 'tile-pass', 'tile-sync');
+        tile.overlay.style.opacity = '0';
+      }, 1150);
+    }
+
+    // Fly a red glowing dot/badge from the failing tile straight into the bottom Issues bar!
+    function flyBugToDock(tileEl, issue, onLand) {
+      const from = tileEl.getBoundingClientRect();
+      const dockRect = issuesRow.getBoundingClientRect();
+      const targetX = Math.min(dockRect.left + 20 + capturedIssues.length * 40, dockRect.right - 24);
+      const targetY = dockRect.top + dockRect.height / 2;
+
+      const flyer = document.createElement('div');
+      flyer.className = 'fixed z-50 pointer-events-none w-8 h-8 rounded-lg bg-rose-500 text-white font-black text-sm flex items-center justify-center shadow-2xl ring-2 ring-rose-300';
+      flyer.textContent = issue.race ? '⚡' : '!';
+      flyer.style.left = `${from.left + from.width / 2 - 16}px`;
+      flyer.style.top = `${from.top + from.height / 2 - 16}px`;
+      document.body.appendChild(flyer);
+
+      const dx = targetX - (from.left + from.width / 2);
+      const dy = targetY - (from.top + from.height / 2);
+
+      const anim = flyer.animate(
+        [
+          { transform: 'translate(0px, 0px) scale(1.25)', opacity: 1 },
+          { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 30}px) scale(1.05)`, opacity: 1, offset: 0.55 },
+          { transform: `translate(${dx}px, ${dy}px) scale(0.85)`, opacity: 0.9 },
+        ],
+        { duration: 500, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+
+      anim.onfinish = () => {
+        flyer.remove();
+        issuesDock.classList.remove('dock-pulse');
+        void issuesDock.offsetWidth;
+        issuesDock.classList.add('dock-pulse');
+        onLand();
+      };
+    }
+
+    function addIssueBadge(issue) {
+      // Remove empty hint if first issue
+      const hint = document.getElementById('noIssuesHint');
+      if (hint) hint.remove();
+
+      capturedIssues.push(issue);
+      const openCount = capturedIssues.filter((i) => !i.fixed).length;
+      issueCountBadge.textContent = String(openCount);
+      issueCountBadge.className = openCount > 0
+        ? 'text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40'
+        : 'text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+      const btn = document.createElement('button');
+      btn.dataset.issueId = issue.id;
+      btn.title = `${issue.workflowName}: ${issue.error}`;
+      btn.className = 'issue-badge-pop shrink-0 w-8 h-8 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-black text-sm flex items-center justify-center shadow-md shadow-rose-500/25 border border-rose-300/40 transition-transform hover:scale-110';
+      btn.textContent = issue.race ? '⚡' : '!';
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        toggleIssuePopover(issue, btn);
+      };
+      issue.btnEl = btn;
+      issuesRow.appendChild(btn);
+    }
+
+    function markAllIssuesFixed() {
+      capturedIssues.forEach((issue) => {
+        issue.fixed = true;
+        if (issue.btnEl) {
+          issue.btnEl.className = 'shrink-0 w-8 h-8 rounded-lg bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 font-black text-sm flex items-center justify-center shadow-md shadow-emerald-500/20 border border-emerald-300/50 transition-all hover:scale-110';
+          issue.btnEl.textContent = '✓';
+        }
+      });
+      issueCountBadge.textContent = '0';
+      issueCountBadge.className = 'text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+    }
+
+    function toggleIssuePopover(issue, anchorBtn) {
+      if (selectedIssueId === issue.id && !issuePopover.classList.contains('hidden')) {
+        issuePopover.classList.add('hidden');
+        selectedIssueId = null;
+        return;
+      }
+      selectedIssueId = issue.id;
+      document.getElementById('popIcon').textContent = issue.fixed ? '✓' : (issue.race ? '⚡' : '!');
+      document.getElementById('popIcon').className = issue.fixed
+        ? 'w-6 h-6 rounded-md bg-emerald-500 text-slate-950 font-black text-xs flex items-center justify-center shrink-0'
+        : 'w-6 h-6 rounded-md bg-rose-500 text-white font-black text-xs flex items-center justify-center shrink-0';
+      document.getElementById('popTitle').textContent = issue.workflowName || 'Workflow Bug';
+      document.getElementById('popMeta').textContent = `${issue.persona} · Round ${issue.round}`;
+      document.getElementById('popError').textContent = issue.error;
+      document.getElementById('popStatus').textContent = issue.fixed ? '✓ Fixed & Verified' : '● Open Issue';
+      document.getElementById('popStatus').className = issue.fixed ? 'font-semibold text-emerald-400' : 'font-semibold text-rose-400';
+      document.getElementById('popTime').textContent = issue.time;
+
+      issuePopover.className = issue.fixed
+        ? 'fixed z-50 w-80 bg-slate-900 border border-emerald-500/50 rounded-xl shadow-2xl p-3.5 popover-expand'
+        : 'fixed z-50 w-80 bg-slate-900 border border-rose-500/50 rounded-xl shadow-2xl p-3.5 popover-expand';
+
+      const rect = anchorBtn.getBoundingClientRect();
+      const left = Math.max(12, Math.min(rect.left - 120, window.innerWidth - 332));
+      issuePopover.style.left = `${left}px`;
+      issuePopover.style.bottom = `${window.innerHeight - rect.top + 10}px`;
+      issuePopover.classList.remove('hidden');
+    }
+
+    document.getElementById('closePopoverBtn').onclick = () => {
+      issuePopover.classList.add('hidden');
+      selectedIssueId = null;
+    };
+    document.addEventListener('click', (e) => {
+      if (!issuePopover.contains(e.target) && !issuesRow.contains(e.target)) {
+        issuePopover.classList.add('hidden');
+        selectedIssueId = null;
+      }
+    });
+
+    // ==================== AUTONOMOUS LOOP CONTROLLER ====================
+    async function startTestingRound(roundNum) {
+      currentRound = roundNum;
+      roundPill.textContent = roundNum === 1 ? 'Round 1' : `Round ${roundNum} (Verify)`;
+      setPhase('testing');
+      pauseBtn.disabled = false;
+      stopRunBtn.disabled = false;
+
+      const res = await fetch('/api/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetUrl: activeTargetUrl,
+          mode: document.getElementById('modeSelect').value,
+          totalUsers: 9,
+          previewToken: activePreviewToken,
+          apiKey: document.getElementById('daytonaKey').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to start swarm');
+
+      const bugsBeforeRound = capturedIssues.length;
+      const roundDuration = roundNum === 1 ? 15 : 12;
+
+      startPhaseCountdown(roundDuration, async () => {
+        const newBugsThisRound = capturedIssues.length - bugsBeforeRound;
+        if (newBugsThisRound > 0 && currentRound <= 2) {
+          await runFixingPhase();
+        } else {
+          // 0 new bugs -> DONE!
+          await fetch('/api/stop', { method: 'POST' }).catch(() => {});
+          if (currentRound > 1) markAllIssuesFixed();
+          setPhase('done');
+          pauseBtn.disabled = true;
+          stopRunBtn.disabled = true;
+        }
+      });
+    }
+
+    async function runFixingPhase() {
+      setPhase('fixing');
+      fixingToastText.textContent = `Patching ${capturedIssues.filter((i) => !i.fixed).length} issue(s)…`;
+      try {
+        const res = await fetch('/api/autofix', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetUrl: activeTargetUrl,
+            bugs: capturedIssues.filter((i) => !i.fixed).map((i) => ({
+              persona: i.persona,
+              workflow: i.workflowName,
+              error: i.error,
+            })),
+            llmKey: document.getElementById('llmKey').value.trim(),
+            nosanaUrl: document.getElementById('nosanaUrl').value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Auto-fix failed');
+
+        lastDiff = { summary: data.summary || '', diff: data.diff || '' };
+        viewDiffBtn.classList.remove('hidden');
+        fixingToastText.textContent = `Applied ${data.appliedCount} fix(es) · Retesting…`;
+        await new Promise((r) => setTimeout(r, 900));
+
+        // Re-run Testing round to verify all fixes!
+        resetRunUI(false);
+        await startTestingRound(currentRound + 1);
+      } catch (err) {
+        fixingToastText.textContent = `Fix skipped: ${err.message}`;
+        setTimeout(() => {
+          setPhase('done');
+          pauseBtn.disabled = true;
+          stopRunBtn.disabled = true;
+        }, 2500);
+      }
+    }
+
+    // ==================== AUTO-RECONNECTING WEBSOCKET STREAM ====================
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    let ws = null;
+    function connectDashboardWs() {
+      ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
+      ws.onopen = () => {
+        if (currentPhase === 'idle') liveDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400/70 shrink-0';
+      };
+      ws.onclose = () => {
+        liveDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0';
+        setTimeout(connectDashboardWs, 1000);
+      };
+      ws.onmessage = handleWsMessage;
+    }
+    connectDashboardWs();
+
+    function handleWsMessage(ev) {
+      const msg = JSON.parse(ev.data);
+
+      if (msg.type === 'repo_log') {
+        setupLog.classList.remove('hidden');
+        setupLog.textContent = msg.text;
+        fixingToastText.textContent = msg.text;
+      }
+
+      // When Paused, freeze live screens on their current frame!
+      if (isPaused) return;
+
+      if (msg.type === 'frame' && msg.userId >= 0 && msg.userId < 9) {
+        const t = tiles[msg.userId];
+        t.img.src = 'data:image/jpeg;base64,' + msg.data;
+        t.img.classList.remove('hidden');
+        t.placeholder.classList.add('hidden');
+      }
+
+      if (msg.type === 'status') {
+        if (msg.active) activeUserSet.add(msg.userId);
+        else activeUserSet.delete(msg.userId);
+        statUsers.textContent = String(activeUserSet.size);
+        if (msg.userId >= 0 && msg.userId < 9) {
+          const t = tiles[msg.userId];
+          if (msg.active) {
+            t.card.classList.add('tile-active');
+            t.dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0';
+          } else {
+            t.card.classList.remove('tile-active');
+            t.dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0';
+          }
+        }
+      }
+
+      if (msg.type === 'workflow_start' && msg.userId >= 0 && msg.userId < 9) {
+        tiles[msg.userId].wf.textContent = msg.workflowName;
+      }
+
+      if (msg.type === 'action' && msg.userId >= 0 && msg.userId < 9) {
+        tiles[msg.userId].action.textContent = msg.text;
+      }
+
+      if (msg.type === 'barrier_wait' && msg.userId >= 0 && msg.userId < 9) {
+        const t = tiles[msg.userId];
+        clearTimeout(t.flashTimer);
+        t.card.classList.remove('tile-fail', 'tile-pass');
+        t.card.classList.add('tile-sync');
+        t.overlay.style.background = 'rgba(245, 158, 11, 0.18)';
+        t.overlayPill.className = 'px-3 py-1 rounded-full font-bold text-xs shadow-lg bg-amber-400 text-slate-950';
+        t.overlayPill.textContent = `Syncing (${msg.count}/${msg.expected})`;
+        t.overlay.style.opacity = '1';
+      }
+
+      if (msg.type === 'barrier_fire' && Array.isArray(msg.userIds)) {
+        msg.userIds.forEach((uid) => {
+          if (uid >= 0 && uid < 9) tiles[uid].overlayPill.textContent = '⚡ Checkout';
+        });
+      }
+
+      if (msg.type === 'workflow_end') {
+        if (msg.passed) {
+          totalPassed++;
+          statPassed.textContent = String(totalPassed);
+          if (msg.userId >= 0 && msg.userId < 9) {
+            flashTile(tiles[msg.userId], true, msg.workflowName, Boolean(msg.race));
+            tiles[msg.userId].action.textContent = msg.note ? `✓ ${msg.note}` : `✓ Passed: ${msg.workflowName}`;
+          }
+        } else {
+          const issue = {
+            id: 'iss_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            persona: msg.persona || `User #${msg.userId}`,
+            workflowName: msg.workflowName || 'Workflow',
+            error: msg.error || 'Unknown error',
+            race: Boolean(msg.race),
+            round: currentRound,
+            fixed: false,
+            time: new Date().toLocaleTimeString(),
+          };
+          if (msg.userId >= 0 && msg.userId < 9) {
+            const t = tiles[msg.userId];
+            flashTile(t, false, msg.workflowName, issue.race);
+            t.action.textContent = `! ${issue.error}`;
+            flyBugToDock(t.card, issue, () => addIssueBadge(issue));
+          } else {
+            addIssueBadge(issue);
+          }
+        }
+      }
+    };
+
+    // ==================== BUTTON HANDLERS ====================
+    document.getElementById('presetDemoLocal').onclick = () => {
+      document.getElementById('repoOrUrl').value = 'http://localhost:3000/demo-app';
+      localStorage.setItem('swarmqa_repoOrUrl', 'http://localhost:3000/demo-app');
+    };
+    document.getElementById('presetDemoGithub').onclick = () => {
+      document.getElementById('repoOrUrl').value = 'https://github.com/zaidansr/buggyshop-demo';
+      localStorage.setItem('swarmqa_repoOrUrl', 'https://github.com/zaidansr/buggyshop-demo');
+    };
+
+    document.getElementById('findAlookBtn').onclick = async () => {
+      setupLog.classList.remove('hidden');
+      setupLog.textContent = 'Finding channels…';
+      const res = await fetch('/api/alook/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alookAccessCode: document.getElementById('alookAccessCode').value.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setupLog.textContent = `Alook error: ${data.error}`;
+        return;
+      }
+      if (data.channels?.length) {
+        const first = data.channels[0];
+        document.getElementById('alookTarget').value = first.ref;
+        localStorage.setItem('swarmqa_alookTarget', first.ref);
+        setupLog.textContent = `Found ${data.channels.length} channel(s) — selected ${first.ref}`;
+      } else {
+        setupLog.textContent = 'No channels found (make sure "List servers and members" is checked on your code).';
+      }
+    };
+
+    document.getElementById('testAlookBtn').onclick = async () => {
+      setupLog.classList.remove('hidden');
+      setupLog.textContent = 'Sending ping…';
+      const res = await fetch('/api/alook/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alookAccessCode: document.getElementById('alookAccessCode').value.trim(),
+          alookTarget: document.getElementById('alookTarget').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      setupLog.textContent = res.ok ? 'Alook message delivered ✓' : `Alook error: ${data.error}`;
+    };
+
+    document.getElementById('launchTestBtn').onclick = async () => {
+      const btn = document.getElementById('launchTestBtn');
+      const input = document.getElementById('repoOrUrl').value.trim();
+      if (!input) return alert('Enter a GitHub repo URL or app URL first.');
+
+      btn.disabled = true;
+      btn.textContent = 'Booting…';
+      setupLog.classList.remove('hidden');
+      setupLog.textContent = 'Configuring integrations…';
+
+      try {
+        // Persist any entered keys to local .env + configure Nosana & Alook
+        await saveKeysToServer(true);
+        await fetch('/api/integrations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nosanaUrl: document.getElementById('nosanaUrl').value.trim(),
+            alookAccessCode: document.getElementById('alookAccessCode').value.trim(),
+            alookTarget: document.getElementById('alookTarget').value.trim(),
+          }),
+        });
+
+        // Reset built-in demo app if targeting /demo-app so Round 1 always catches bugs
+        if (input.includes('/demo-app')) {
+          await fetch('/api/demo-reset', { method: 'POST' });
+        }
+
+        // If it's a GitHub repo, boot it inside Daytona first!
+        if (/^https?:\/\/github\.com\/.+\/.+/i.test(input)) {
+          setupLog.textContent = 'Starting Daytona…';
+          const r = await fetch('/api/repo/launch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              repoUrl: input,
+              port: Number(document.getElementById('repoPort').value) || 3000,
+              startCommand: document.getElementById('repoCmd').value.trim(),
+              apiKey: document.getElementById('daytonaKey').value.trim(),
+            }),
+          });
+          const data = await r.json();
+          if (!r.ok) throw new Error(data.error || 'Failed to boot Daytona repo');
+          activeTargetUrl = data.previewUrl;
+          activePreviewToken = data.previewToken || '';
+        } else {
+          activeTargetUrl = input;
+          activePreviewToken = '';
+        }
+
+        // Switch smoothly into Presentation Mode & start Round 1!
+        document.getElementById('headerTarget').textContent = activeTargetUrl;
+        viewDiffBtn.classList.add('hidden');
+        setupScreen.classList.add('hidden');
+        resetRunUI(true);
+        await startTestingRound(1);
+      } catch (err) {
+        setupLog.textContent = 'Error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Test';
+      }
+    };
+
+    pauseBtn.onclick = () => {
+      isPaused = !isPaused;
+      pauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+      pauseBtn.className = isPaused
+        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold px-3 py-1 rounded-lg text-xs transition'
+        : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold px-3 py-1 rounded-lg text-xs transition';
+      pausedBanner.classList.toggle('hidden', !isPaused);
+    };
+
+    stopRunBtn.onclick = async () => {
+      stopLoopTimer();
+      await fetch('/api/stop', { method: 'POST' });
+      setPhase('idle');
+      pauseBtn.disabled = true;
+      stopRunBtn.disabled = true;
+      isPaused = false;
+      pausedBanner.classList.add('hidden');
+    };
+
+    document.getElementById('openSetupBtn').onclick = () => setupScreen.classList.remove('hidden');
+    document.getElementById('enterPresFromSetup').onclick = () => setupScreen.classList.add('hidden');
+    document.getElementById('openHeroBtn').onclick = () => document.getElementById('heroScreen').classList.remove('hidden');
+    document.getElementById('heroSetupBtn').onclick = () => {
+      document.getElementById('heroScreen').classList.add('hidden');
+      setupScreen.classList.remove('hidden');
+    };
+    document.getElementById('heroInstantDemoBtn').onclick = () => {
+      document.getElementById('heroScreen').classList.add('hidden');
+      document.getElementById('repoOrUrl').value = 'http://localhost:3000/demo-app';
+      document.getElementById('modeSelect').value = 'local';
+      document.getElementById('launchTestBtn').click();
+    };
+
+    // 3D Interlocking Tetris Puzzle Square (4 true 4-cell tetrominoes tiling a 4x4 square!)
+    const HERO_SPONSORS = [
+      {
+        name: 'Qwen Cloud',
+        short: 'Qwen Cloud',
+        role: 'AI Code Brain',
+        color: '#2563eb',
+        top: ['#60a5fa', '#2563eb'],
+        left: '#1d4ed8',
+        right: '#1e3a8a',
+        ink: '#ffffff',
+        glow: 'rgba(37, 99, 235, 0.85)',
+        glowSoft: 'rgba(59, 130, 246, 0.45)',
+        explode: [-52, -46],
+        // L-tetromino (top-left)
+        cells: [[0, 0], [0, 1], [0, 2], [1, 0]],
+        labelCell: [0.35, 1.05],
+        desc: 'Qwen2.5-Coder inspects captured UI crashes and race conditions across your repo to generate surgical code patches.',
+      },
+      {
+        name: 'Alook',
+        short: 'Alook',
+        role: 'Agent Triage War Room',
+        color: '#f97316',
+        top: ['#fdba74', '#f97316'],
+        left: '#ea580c',
+        right: '#9a3412',
+        ink: '#ffffff',
+        glow: 'rgba(249, 115, 22, 0.88)',
+        glowSoft: 'rgba(251, 146, 60, 0.45)',
+        explode: [58, -32],
+        // J-tetromino (right side)
+        cells: [[0, 3], [1, 3], [2, 3], [2, 2]],
+        labelCell: [1.35, 2.95],
+        desc: 'Streams PII-scrubbed UI bugs, synchronized race alerts, and verified fix receipts directly to your team and agents.',
+      },
+      {
+        name: 'Nosana',
+        short: 'Nosana',
+        role: 'Decentralized GPU',
+        color: '#10b981',
+        top: ['#6ee7b7', '#10b981'],
+        left: '#059669',
+        right: '#065f46',
+        ink: '#ffffff',
+        glow: 'rgba(16, 185, 129, 0.88)',
+        glowSoft: 'rgba(52, 211, 153, 0.48)',
+        explode: [-56, 18],
+        // S-tetromino (interlocking center-left)
+        cells: [[1, 1], [1, 2], [2, 0], [2, 1]],
+        labelCell: [1.7, 1.15],
+        desc: 'Hosts open-source vLLM inference on decentralized RTX 4090 GPUs so your autonomous fixer runs with zero rate limits.',
+      },
+      {
+        name: 'Daytona',
+        short: 'Daytona',
+        role: 'Cloud Sandboxes',
+        color: '#eab308',
+        top: ['#fef08a', '#facc15'],
+        left: '#eab308',
+        right: '#a16207',
+        ink: '#0f172a',
+        glow: 'rgba(250, 204, 21, 0.92)',
+        glowSoft: 'rgba(234, 179, 8, 0.52)',
+        explode: [26, 56],
+        // I-tetromino (solid foundation bar across bottom)
+        cells: [[3, 0], [3, 1], [3, 2], [3, 3]],
+        labelCell: [3.2, 1.85],
+        desc: 'Clones and boots untrusted GitHub repos in milliseconds, isolates the 9-screen swarm, applies patches, and re-verifies.',
+      },
+    ];
+
+    const tetrisSvg = document.getElementById('tetrisSvg');
+    let heroSeqIdx = 0;
+    let heroHoverLock = false;
+    let isExploded = true;
+
+    // Crisp 2:1 isometric projection: (col, row, z) -> (u, v)
+    const CELL = 68;
+    const EXTRUDE = 40;
+    const iso = (c, r, z = 0) => [
+      (c - r) * CELL * 0.92,
+      (c + r) * CELL * 0.48 - z,
+    ];
+    const pts = (arr) => arr.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+
+    function buildTetrisPuzzle() {
+      const defs = HERO_SPONSORS.map((s, i) => `
+        <linearGradient id="tg${i}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${s.top[0]}"/>
+          <stop offset="100%" stop-color="${s.top[1]}"/>
+        </linearGradient>
+      `).join('');
+
+      // Base soft ambient shadow plate under the assembled 4x4 square
+      const basePoly = pts([iso(0, 0, -14), iso(4, 0, -14), iso(4, 4, -14), iso(0, 4, -14)]);
+      let html = `<defs>${defs}</defs><polygon points="${basePoly}" fill="rgba(15,23,42,0.06)" style="filter:blur(14px)"/>`;
+
+      // Painter's order: draw back pieces first (Qwen -> Alook -> Nosana -> Daytona)
+      HERO_SPONSORS.forEach((s, idx) => {
+        const cellSet = new Set(s.cells.map(([r, c]) => `${r},${c}`));
+        // Sort cells back-to-front by (r + c) so internal faces never overlap wrongly
+        const sorted = [...s.cells].sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+        let mesh = '';
+
+        for (const [r, c] of sorted) {
+          const pad = 0.03;
+          const c0 = c + pad, c1 = c + 1 - pad;
+          const r0 = r + pad, r1 = r + 1 - pad;
+
+          // Left-front wall (facing +r) — only draw if no sibling cell at (r+1, c)
+          if (!cellSet.has(`${r + 1},${c}`)) {
+            const p = pts([iso(c0, r1, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c1, r1, 0), iso(c0, r1, 0)]);
+            mesh += `<polygon points="${p}" fill="${s.left}" stroke="rgba(255,255,255,0.22)" stroke-width="0.9" stroke-linejoin="round"/>`;
+          }
+          // Right-front wall (facing +c) — only draw if no sibling cell at (r, c+1)
+          if (!cellSet.has(`${r},${c + 1}`)) {
+            const p = pts([iso(c1, r0, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c1, r1, 0), iso(c1, r0, 0)]);
+            mesh += `<polygon points="${p}" fill="${s.right}" stroke="rgba(255,255,255,0.16)" stroke-width="0.9" stroke-linejoin="round"/>`;
+          }
+          // Glossy top face with subtle bevel highlight
+          const topP = pts([iso(c0, r0, EXTRUDE), iso(c1, r0, EXTRUDE), iso(c1, r1, EXTRUDE), iso(c0, r1, EXTRUDE)]);
+          mesh += `<polygon points="${topP}" fill="url(#tg${idx})" stroke="rgba(255,255,255,0.58)" stroke-width="1.2" stroke-linejoin="round"/>`;
+        }
+
+        // Brand badge floating cleanly on the top face
+        const [lx, ly] = iso(s.labelCell[1] + 0.5, s.labelCell[0] + 0.5, EXTRUDE + 3);
+        mesh += `
+          <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})">
+            <rect x="-48" y="-13" width="96" height="24" rx="12" fill="rgba(15,23,42,0.82)" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>
+            <circle cx="-34" cy="-1" r="4" fill="${s.top[0]}"/>
+            <text x="6" y="3" text-anchor="middle" fill="#ffffff" font-family="Inter,sans-serif" font-size="11" font-weight="700">${s.short}</text>
+          </g>
+        `;
+
+        html += `<g class="tetris-piece is-exploded" data-idx="${idx}" style="--glow:${s.glow}; --glow-soft:${s.glowSoft}; --ex:${s.explode[0]}px; --ey:${s.explode[1]}px;">${mesh}</g>`;
+      });
+
+      tetrisSvg.innerHTML = html;
+    }
+
+    buildTetrisPuzzle();
+    const tetrisPieces = [...tetrisSvg.querySelectorAll('.tetris-piece')];
+
+    function selectHeroPiece(idx) {
+      heroSeqIdx = idx;
+      const s = HERO_SPONSORS[idx];
+      tetrisPieces.forEach((p, i) => p.classList.toggle('is-active', i === idx));
+      document.getElementById('heroActiveDot').style.background = s.color;
+      document.getElementById('heroActiveName').textContent = s.name;
+      document.getElementById('heroActiveRole').textContent = s.role;
+      document.getElementById('heroActiveDesc').textContent = s.desc;
+    }
+
+    function setExplodedState(exploded) {
+      isExploded = exploded;
+      tetrisPieces.forEach((p) => p.classList.toggle('is-exploded', exploded));
+      document.getElementById('toggleExplodeBtn').textContent = exploded ? 'Snap Together' : 'Explode 3D';
+    }
+
+    // Snap the 4 exploded Tetris pieces together into one glowing square right after load!
+    setTimeout(() => {
+      setExplodedState(false);
+      selectHeroPiece(0);
+    }, 620);
+
+    document.getElementById('toggleExplodeBtn').onclick = () => setExplodedState(!isExploded);
+    document.getElementById('heroSetupBtnTop').onclick = () => {
+      document.getElementById('heroScreen').classList.add('hidden');
+      setupScreen.classList.remove('hidden');
+    };
+
+    tetrisPieces.forEach((el) => {
+      const idx = Number(el.dataset.idx);
+      el.addEventListener('mouseenter', () => { heroHoverLock = true; selectHeroPiece(idx); });
+      el.addEventListener('mouseleave', () => { heroHoverLock = false; });
+      el.addEventListener('click', () => { heroHoverLock = true; selectHeroPiece(idx); });
+    });
+
+    setInterval(() => {
+      if (heroHoverLock || isExploded || document.getElementById('heroScreen').classList.contains('hidden')) return;
+      selectHeroPiece((heroSeqIdx + 1) % HERO_SPONSORS.length);
+    }, 2200);
+
+    document.getElementById('fullscreenBtn').onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    };
+
+    viewDiffBtn.onclick = () => {
+      document.getElementById('diffSummary').textContent = lastDiff.summary;
+      document.getElementById('diffCode').textContent = lastDiff.diff;
+      document.getElementById('diffModal').classList.remove('hidden');
+    };
+    document.getElementById('closeDiffBtn').onclick = () => document.getElementById('diffModal').classList.add('hidden');
+    document.getElementById('diffModal').onclick = (e) => {
+      if (e.target.id === 'diffModal') document.getElementById('diffModal').classList.add('hidden');
+    };
+  </script>
+</body>
+</html>
